@@ -2,9 +2,11 @@
 import { computed } from 'vue';
 import { Link, router, usePage } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import RecentPaymentsCard from '@/Components/Admin/RecentPaymentsCard.vue';
 
 const props = defineProps({
     supplier: { type: Object, required: true },
+    recentPayments: { type: Array, default: () => [] },
     purchases: { type: Array, default: () => [] },
     canManage: { type: Boolean, default: false },
     balance: { type: Object, default: () => ({ owed: 0, paid: 0, remaining: 0 }) },
@@ -114,14 +116,7 @@ function removePurchase(purchase) {
                 <div v-if="flash.error" class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{{ flash.error }}</div>
 
                 <div v-if="showPayments" class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <div class="rounded-2xl bg-white p-4 shadow-sm">
-                        <div class="text-sm text-gray-500">إجمالي الفواتير</div>
-                        <div class="mt-1 text-2xl font-bold text-gray-900">{{ money(balance.owed) }}</div>
-                    </div>
-                    <div class="rounded-2xl bg-white p-4 shadow-sm">
-                        <div class="text-sm text-gray-500">المدفوع</div>
-                        <div class="mt-1 text-2xl font-bold text-green-700">{{ money(balance.paid) }}</div>
-                    </div>
+                    <RecentPaymentsCard :payments="recentPayments" class="sm:col-span-2" />
                     <div class="rounded-2xl p-4 shadow-sm" :style="Number(balance.remaining) > 0 ? 'background-color:#fef3c7' : 'background-color:#dcfce7'">
                         <div class="text-sm font-semibold">المتبقي</div>
                         <div class="mt-1 text-2xl font-bold">{{ money(balance.remaining) }}</div>

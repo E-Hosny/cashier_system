@@ -2,9 +2,12 @@
 import { computed } from 'vue';
 import { Link, router, usePage } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import RecentPaymentsCard from '@/Components/Admin/RecentPaymentsCard.vue';
 
 const props = defineProps({
     suppliers: { type: Array, default: () => [] },
+    recentPayments: { type: Array, default: () => [] },
+    totalRemaining: { type: Number, default: 0 },
     search: { type: String, default: '' },
     canManage: { type: Boolean, default: false },
     canViewPayments: { type: Boolean, default: false },
@@ -78,6 +81,18 @@ function applySearch(event) {
                     </form>
                 </div>
 
+                <div v-if="showRemaining" class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div
+                        class="rounded-2xl p-4 shadow-sm"
+                        :style="Number(totalRemaining) > 0 ? 'background-color:#fef3c7' : 'background-color:#dcfce7'"
+                    >
+                        <div class="text-sm font-semibold">المتبقي</div>
+                        <div class="mt-1 text-2xl font-bold">{{ money(totalRemaining) }}</div>
+                        <div class="mt-1 text-xs text-gray-600">إجمالي المتبقي لكل الموردين</div>
+                    </div>
+                    <RecentPaymentsCard :payments="recentPayments" class="sm:col-span-2" />
+                </div>
+
                 <div v-if="!suppliers.length" class="rounded-2xl border border-dashed border-gray-300 bg-white p-10 text-center text-gray-500">
                     لا يوجد موردون مطابقون.
                 </div>
@@ -104,15 +119,12 @@ function applySearch(event) {
                                 {{ supplier.is_active ? 'نشط' : 'متوقف' }}
                             </span>
                         </div>
-                        <div class="mt-4 grid grid-cols-1 gap-2 text-sm" :class="showRemaining ? 'sm:grid-cols-2' : ''">
-                            <div class="rounded-xl bg-gray-50 px-3 py-2">
-                                <div class="text-gray-600">إجمالي الفواتير</div>
-                                <div class="font-bold text-gray-900">{{ money(supplier.purchases_total) }}</div>
-                            </div>
-                            <div v-if="showRemaining" class="rounded-xl px-3 py-2" style="background-color:#fef3c7">
+                        <div v-if="showRemaining" class="mt-4 space-y-3 text-sm">
+                            <div class="rounded-xl px-3 py-2" style="background-color:#fef3c7">
                                 <div class="font-semibold text-amber-900">المتبقي</div>
                                 <div class="text-lg font-bold text-amber-950">{{ money(supplier.remaining) }}</div>
                             </div>
+                            <RecentPaymentsCard :payments="supplier.recent_payments" bare />
                         </div>
                     </Link>
                 </div>

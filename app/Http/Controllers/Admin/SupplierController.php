@@ -7,6 +7,7 @@ use App\Models\Branch;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\Supplier;
+use App\Models\SupplierPayment;
 use App\Models\SupplierPurchase;
 use App\Models\SupplierPurchaseLine;
 use App\Services\SupplierPurchaseService;
@@ -21,13 +22,17 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class SupplierController extends Controller
 {
+    private const RECENT_PAYMENTS_LIMIT = 10;
+
     public function index(Request $request): Response
     {
         $this->abortUnlessCanView();
 
         $search = trim((string) $request->input('search', ''));
 
-        $suppliers = Supplier::query()
+        $canViewPayments = $this->canViewPayments();
+
+        $models = Supplier::query()
             ->withSum('purchases as purchases_total', 'total_amount')
             ->withSum('payments as payments_total', 'amount')
             ->withCount('purchases')
@@ -39,8 +44,22 @@ class SupplierController extends Controller
                 });
             })
             ->orderBy('name')
-            ->get()
-            ->map(fn (Supplier $supplier) => [
+            ->get();
+
+        $recentBySupplier = collect();
+        if ($canViewPayments && $models->isNotEmpty()) {
+            $recentBySupplier = SupplierPayment::query()
+                ->whereIn('supplier_id', $models->pluck('id'))
+                ->orderByDesc('paid_on')
+                ->orderByDesc('id')
+                ->get(['id', 'supplier_id', 'amount', 'paid_on'])
+                ->groupBy('supplier_id');
+        }
+
+        $suppliers = $models->map(function (Supplier $supplier) use ($canViewPayments, $recentBySupplier) {
+            $remaining = round((float) $supplier->purchases_total - (float) $supplier->payments_total, 2);
+
+            return [
                 'id' => $supplier->id,
                 'name' => $supplier->name,
                 'contact_person' => $supplier->contact_person,
@@ -48,16 +67,26 @@ class SupplierController extends Controller
                 'email' => $supplier->email,
                 'is_active' => (bool) $supplier->is_active,
                 'purchases_count' => (int) $supplier->purchases_count,
-                'purchases_total' => round((float) $supplier->purchases_total, 2),
-                'payments_total' => round((float) $supplier->payments_total, 2),
-                'remaining' => round((float) $supplier->purchases_total - (float) $supplier->payments_total, 2),
-            ]);
+                'remaining' => $remaining,
+                'recent_payments' => $canViewPayments
+                    ? $recentBySupplier->get($supplier->id, collect())
+                        ->take(self::RECENT_PAYMENTS_LIMIT)
+                        ->map(fn (SupplierPayment $payment) => $this->recentPaymentRow($payment, $supplier->name, $remaining))
+                        ->values()
+                        ->all()
+                    : [],
+            ];
+        });
 
         return Inertia::render('Admin/Suppliers/Index', [
             'suppliers' => $suppliers,
+            'recentPayments' => $canViewPayments ? $this->globalRecentPayments() : [],
+            'totalRemaining' => $canViewPayments
+                ? round((float) SupplierPurchase::query()->sum('total_amount') - (float) SupplierPayment::query()->sum('amount'), 2)
+                : 0,
             'search' => $search,
             'canManage' => $this->canManage(),
-            'canViewPayments' => $this->canViewPayments(),
+            'canViewPayments' => $canViewPayments,
         ]);
     }
 
@@ -93,10 +122,24 @@ class SupplierController extends Controller
             ->get()
             ->map(fn (SupplierPurchase $purchase) => $this->purchasePayload($purchase));
 
+        $balance = $supplier->accountBalance();
+
+        $recentPayments = $this->canViewPayments()
+            ? $supplier->payments()
+                ->orderByDesc('paid_on')
+                ->orderByDesc('id')
+                ->limit(self::RECENT_PAYMENTS_LIMIT)
+                ->get(['id', 'supplier_id', 'amount', 'paid_on'])
+                ->map(fn (SupplierPayment $payment) => $this->recentPaymentRow($payment, $supplier->name, $balance['remaining']))
+                ->values()
+                ->all()
+            : [];
+
         return Inertia::render('Admin/Suppliers/Show', [
             'supplier' => $this->supplierPayload($supplier),
             'purchases' => $purchases,
-            'balance' => $supplier->accountBalance(),
+            'balance' => $balance,
+            'recentPayments' => $recentPayments,
             'canManage' => $this->canManage(),
             'canViewPayments' => $this->canViewPayments(),
             'canManagePayments' => $this->canManagePayments(),
@@ -369,6 +412,53 @@ class SupplierController extends Controller
                 'branch_name' => $line->branch?->name,
                 'stock_quantity_added' => (float) $line->stock_quantity_added,
             ])->values()->all(),
+        ];
+    }
+
+    /**
+     * آخر الدفعات المسددة لكل الموردين، مع المتبقي الحالي لكل مورد.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function globalRecentPayments(): array
+    {
+        $payments = SupplierPayment::query()
+            ->with('supplier:id,name')
+            ->orderByDesc('paid_on')
+            ->orderByDesc('id')
+            ->limit(self::RECENT_PAYMENTS_LIMIT)
+            ->get(['id', 'supplier_id', 'amount', 'paid_on']);
+
+        $balances = Supplier::query()
+            ->whereIn('id', $payments->pluck('supplier_id')->unique())
+            ->withSum('purchases as purchases_total', 'total_amount')
+            ->withSum('payments as payments_total', 'amount')
+            ->get()
+            ->mapWithKeys(fn (Supplier $supplier) => [
+                $supplier->id => round((float) $supplier->purchases_total - (float) $supplier->payments_total, 2),
+            ]);
+
+        return $payments
+            ->map(fn (SupplierPayment $payment) => $this->recentPaymentRow(
+                $payment,
+                $payment->supplier?->name ?? '—',
+                (float) $balances->get($payment->supplier_id, 0)
+            ))
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function recentPaymentRow(SupplierPayment $payment, string $supplierName, float $remaining): array
+    {
+        return [
+            'id' => $payment->id,
+            'amount' => round((float) $payment->amount, 2),
+            'paid_on' => optional($payment->paid_on)->toDateString(),
+            'supplier_name' => $supplierName,
+            'remaining' => round($remaining, 2),
         ];
     }
 
