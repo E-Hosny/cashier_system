@@ -78,6 +78,9 @@ class SupplierController extends Controller
             ];
         });
 
+        $purchasesTotal = round((float) SupplierPurchase::query()->sum('total_amount'), 2);
+        $paymentsTotal = round((float) SupplierPayment::query()->sum('amount'), 2);
+
         return Inertia::render('Admin/Suppliers/Index', [
             'suppliers' => $suppliers,
             'recentPayments' => $canViewPayments ? $this->globalRecentPayments() : [],
@@ -85,6 +88,11 @@ class SupplierController extends Controller
                 ? round((float) SupplierPurchase::query()->sum('total_amount') - (float) SupplierPayment::query()->sum('amount'), 2)
                 : 0,
             'search' => $search,
+            'totals' => [
+                'purchases_total' => $purchasesTotal,
+                'payments_total' => $paymentsTotal,
+                'remaining' => round($purchasesTotal - $paymentsTotal, 2),
+            ],
             'canManage' => $this->canManage(),
             'canViewPayments' => $canViewPayments,
         ]);
