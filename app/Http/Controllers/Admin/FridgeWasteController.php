@@ -7,6 +7,7 @@ use App\Models\Branch;
 use App\Models\Tenant;
 use App\Services\FridgeWasteService;
 use App\Support\BranchContext;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -47,7 +48,7 @@ class FridgeWasteController extends Controller
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request): RedirectResponse|JsonResponse
     {
         $user = $request->user();
         abort_unless($user?->can('inventory.fridge_waste'), 403);
@@ -61,38 +62,44 @@ class FridgeWasteController extends Controller
         $branchId = BranchContext::requireId();
 
         $data = $request->validate([
-            'product_id' => 'required|integer|exists:products,id',
-            'size' => 'nullable|string|max:50',
-            'coded_at' => 'required|date_format:Y-m-d',
-            'quantity' => 'required|integer|min:1|max:500',
+            'unit_code' => 'required|string|max:64',
             'note' => 'nullable|string|max:255',
         ]);
 
         try {
-            $result = $this->wasteService->wasteGroup(
+            $result = $this->wasteService->wasteByUnitCode(
                 (int) $tenant->id,
                 $branchId,
-                (int) $data['product_id'],
-                (string) ($data['size'] ?? ''),
-                $data['coded_at'],
-                (int) $data['quantity'],
+                $data['unit_code'],
                 $user,
                 $data['note'] ?? null
             );
         } catch (\Throwable $e) {
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $e->getMessage()], 422);
+            }
+
             return redirect()
                 ->route('admin.fridge-waste.index')
                 ->with('error', $e->getMessage());
         }
 
-        $sizeLabel = ($data['size'] ?? '') !== '' ? ' ('.$data['size'].')' : '';
+        $sizeLabel = $result['size'] !== '' ? ' ('.$result['size'].')' : '';
+        $message = 'تم تسجيل هالك الوحدة «'.$result['unit_code'].'» — '
+            .$result['product_name'].$sizeLabel
+            .($result['coded_at'] ? ' · تكويد '.$result['coded_at'] : '')
+            .' وخصمها من مخزون التلاجة.';
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => $message,
+                'unit' => $result,
+            ]);
+        }
 
         return redirect()
             ->route('admin.fridge-waste.index')
-            ->with(
-                'success',
-                'تم تسجيل هالك '.$result['wasted_count'].' وحدة من «'.$result['product_name'].$sizeLabel
-                .'» بتاريخ '.$result['coded_at'].' وخصمها من مخزون التلاجة.'
-            );
+            ->with('success', $message);
     }
 }

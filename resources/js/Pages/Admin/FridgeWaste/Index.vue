@@ -1,6 +1,7 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue';
-import { Head, router, useForm, usePage } from '@inertiajs/vue3';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { Head, router, usePage } from '@inertiajs/vue3';
+import axios from 'axios';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { translateSize } from '@/utils/productSizes';
 
@@ -14,63 +15,103 @@ const props = defineProps({
 const page = usePage();
 const flashSuccess = computed(() => page.props.flash?.success || '');
 const flashError = computed(() => page.props.flash?.error || '');
+
 const search = ref('');
 const showOldOnly = ref(false);
-const wasteModal = ref(null);
-const qtyDrafts = reactive({});
-
-watch(
-    () => props.groups,
-    (groups) => {
-        for (const g of groups || []) {
-            if (qtyDrafts[g.key] == null) {
-                qtyDrafts[g.key] = 1;
-            }
-        }
-    },
-    { immediate: true, deep: true }
-);
+const expandedGroups = ref({});
+const scanCode = ref('');
+const scanNote = ref('');
+const scanLoading = ref(false);
+const scanError = ref('');
+const scanSuccess = ref('');
+const scanInput = ref(null);
+let scanTimer = null;
 
 const filteredGroups = computed(() => {
     const q = search.value.trim().toLowerCase();
     return (props.groups || []).filter((g) => {
         if (showOldOnly.value && (g.age_days == null || g.age_days < 1)) return false;
         if (!q) return true;
-        const hay = `${g.product_name} ${translateSize(g.size)} ${g.coded_at}`.toLowerCase();
+        const hay = `${g.product_name} ${translateSize(g.size)} ${g.coded_at} ${(g.units || [])
+            .map((u) => u.unit_code)
+            .join(' ')}`.toLowerCase();
         return hay.includes(q);
     });
 });
 
-const form = useForm({
-    product_id: null,
-    size: '',
-    coded_at: '',
-    quantity: 1,
-    note: '',
-});
+watch(
+    () => props.recentWaste,
+    () => {
+        scanSuccess.value = scanSuccess.value || '';
+    }
+);
 
-function openWaste(group) {
-    const qty = Math.min(Math.max(1, Number(qtyDrafts[group.key]) || 1), group.quantity);
-    qtyDrafts[group.key] = qty;
-    form.product_id = group.product_id;
-    form.size = group.size || '';
-    form.coded_at = group.coded_at;
-    form.quantity = qty;
-    form.note = '';
-    wasteModal.value = group;
-}
-
-function closeWaste() {
-    wasteModal.value = null;
-    form.reset();
-    form.clearErrors();
-}
-
-function submitWaste() {
-    form.post(route('admin.fridge-waste.store'), {
-        preserveScroll: true,
-        onSuccess: () => closeWaste(),
+function focusScan(message = '') {
+    if (message) scanError.value = message;
+    nextTick(() => {
+        const el = scanInput.value;
+        if (el) {
+            el.focus();
+            el.select?.();
+        }
     });
+}
+
+function clearScanTimer() {
+    if (scanTimer) {
+        clearTimeout(scanTimer);
+        scanTimer = null;
+    }
+}
+
+function onScanInput() {
+    clearScanTimer();
+    const code = String(scanCode.value || '').trim().toUpperCase();
+    if (code.length < 4) return;
+    scanTimer = setTimeout(() => {
+        submitScan();
+    }, 120);
+}
+
+async function submitScan() {
+    clearScanTimer();
+    if (scanLoading.value) return;
+    const code = String(scanCode.value || '').trim().toUpperCase();
+    if (!code) return;
+
+    scanLoading.value = true;
+    scanError.value = '';
+    scanSuccess.value = '';
+
+    try {
+        const res = await axios.post(
+            route('admin.fridge-waste.store'),
+            {
+                unit_code: code,
+                note: scanNote.value || null,
+            },
+            {
+                headers: { Accept: 'application/json' },
+            }
+        );
+        scanSuccess.value = res.data?.message || 'تم تسجيل الهالك.';
+        scanCode.value = '';
+        router.reload({ preserveScroll: true });
+        focusScan();
+    } catch (err) {
+        scanError.value = err?.response?.data?.message || 'تعذر تسجيل هالك هذه الوحدة.';
+        scanCode.value = '';
+        focusScan(scanError.value);
+    } finally {
+        scanLoading.value = false;
+    }
+}
+
+function toggleGroup(key) {
+    expandedGroups.value = {
+        ...expandedGroups.value,
+        [key]: !expandedGroups.value[key],
+    };
 }
 
 function refresh() {
@@ -84,6 +125,9 @@ function ageClass(days) {
     if (days === 2) return 'bg-orange-100 text-orange-950';
     return 'bg-rose-100 text-rose-950';
 }
+
+onMounted(() => focusScan());
+onUnmounted(() => clearScanTimer());
 </script>
 
 <template>
@@ -123,11 +167,49 @@ function ageClass(days) {
                     {{ flashError }}
                 </div>
 
+                <!-- مسح باركود الوحدة — إلزامي لتسجيل الهالك -->
+                <div class="rounded-2xl border-2 border-rose-300 bg-rose-50 p-4 sm:p-5 space-y-3 shadow-sm">
+                    <div>
+                        <h3 class="font-black text-rose-950 text-lg">مسح باركود الوحدة للهالك</h3>
+                    </div>
+                    <div class="flex flex-col sm:flex-row gap-2">
+                        <input
+                            ref="scanInput"
+                            v-model="scanCode"
+                            type="text"
+                            autocomplete="off"
+                            autocapitalize="characters"
+                            placeholder="امسح باركود الوحدة هنا..."
+                            class="flex-1 rounded-xl border-rose-300 text-base font-mono tracking-wide focus:border-rose-500 focus:ring-rose-500"
+                            :disabled="scanLoading"
+                            @input="onScanInput"
+                            @keydown.enter.prevent="submitScan"
+                        />
+                        <button
+                            type="button"
+                            class="bg-rose-600 hover:bg-rose-700 text-white font-bold px-5 py-2.5 rounded-xl disabled:opacity-50"
+                            :disabled="scanLoading || !String(scanCode || '').trim()"
+                            @click="submitScan"
+                        >
+                            {{ scanLoading ? 'جاري التسجيل...' : 'تسجيل هالك' }}
+                        </button>
+                    </div>
+                    <input
+                        v-model="scanNote"
+                        type="text"
+                        maxlength="255"
+                        placeholder="ملاحظة اختيارية تُحفظ مع كل مسح تالي (سبب الهالك)..."
+                        class="w-full rounded-xl border-rose-200 text-sm"
+                    />
+                    <p v-if="scanError" class="text-sm font-bold text-rose-700">{{ scanError }}</p>
+                    <p v-else-if="scanSuccess" class="text-sm font-bold text-emerald-800">{{ scanSuccess }}</p>
+                </div>
+
                 <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-4 flex flex-col sm:flex-row gap-3 sm:items-center">
                     <input
                         v-model="search"
                         type="search"
-                        placeholder="بحث بالمنتج أو التاريخ..."
+                        placeholder="بحث بالمنتج أو التاريخ أو كود الوحدة..."
                         class="flex-1 rounded-lg border-gray-300 text-sm"
                     />
                     <label class="inline-flex items-center gap-2 text-sm text-gray-700 whitespace-nowrap">
@@ -141,12 +223,19 @@ function ageClass(days) {
                 </div>
 
                 <div v-else class="space-y-3">
+                    <p class="text-xs text-gray-500 px-1">
+                        القائمة للمراجعة فقط — لتسجيل الهالك امسح باركود الوحدة من الحقل أعلاه.
+                    </p>
                     <div
                         v-for="group in filteredGroups"
                         :key="group.key"
-                        class="bg-white rounded-xl shadow-sm border border-gray-100 p-4"
+                        class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden"
                     >
-                        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <button
+                            type="button"
+                            class="w-full text-right p-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between hover:bg-gray-50 transition"
+                            @click="toggleGroup(group.key)"
+                        >
                             <div class="min-w-0">
                                 <div class="font-bold text-gray-900 text-base break-words">
                                     {{ group.product_name }}
@@ -162,22 +251,23 @@ function ageClass(days) {
                                     <span class="text-gray-600">{{ group.quantity }} وحدة متاحة</span>
                                 </div>
                             </div>
+                            <span class="text-xs font-semibold text-gray-500 shrink-0">
+                                {{ expandedGroups[group.key] ? 'إخفاء الأكواد' : 'عرض الأكواد' }}
+                            </span>
+                        </button>
 
-                            <div class="flex items-center gap-2 shrink-0">
-                                <input
-                                    v-model.number="qtyDrafts[group.key]"
-                                    type="number"
-                                    min="1"
-                                    :max="group.quantity"
-                                    class="w-20 rounded-lg border-gray-300 text-sm text-center"
-                                />
-                                <button
-                                    type="button"
-                                    class="bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm px-4 py-2 rounded-lg"
-                                    @click="openWaste(group)"
+                        <div
+                            v-if="expandedGroups[group.key]"
+                            class="border-t border-gray-100 bg-slate-50 px-4 py-3"
+                        >
+                            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                <div
+                                    v-for="unit in group.units"
+                                    :key="unit.id"
+                                    class="rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-xs text-gray-800 break-all"
                                 >
-                                    تسجيل هالك
-                                </button>
+                                    {{ unit.unit_code }}
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -186,7 +276,7 @@ function ageClass(days) {
                 <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
                     <div class="px-4 py-3 border-b border-gray-100">
                         <h3 class="font-bold text-gray-900">آخر عمليات الهالك</h3>
-                        <p class="text-xs text-gray-500 mt-0.5">آخر 40 وحدة هُدرت في هذا الفرع</p>
+                        <p class="text-xs text-gray-500 mt-0.5">آخر 40 وحدة هُدرت في هذا الفرع (كل وحدة بكودها)</p>
                     </div>
                     <div v-if="!recentWaste.length" class="px-4 py-8 text-center text-sm text-gray-500">
                         لا توجد عمليات هالك مسجّلة بعد.
@@ -222,57 +312,6 @@ function ageClass(days) {
                             </tbody>
                         </table>
                     </div>
-                </div>
-            </div>
-        </div>
-
-        <div
-            v-if="wasteModal"
-            class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
-            @click.self="closeWaste"
-        >
-            <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-5 space-y-4" dir="rtl">
-                <h3 class="text-lg font-black text-rose-900 text-center">تأكيد تسجيل الهالك</h3>
-                <p class="text-sm text-gray-700 text-center leading-relaxed">
-                    سيتم خصم
-                    <strong>{{ form.quantity }}</strong>
-                    وحدة من
-                    «{{ wasteModal.product_name }}»
-                    <span v-if="wasteModal.size">({{ translateSize(wasteModal.size) }})</span>
-                    بتاريخ تكويد
-                    <strong class="font-mono">{{ wasteModal.coded_at }}</strong>
-                    من مخزون تلاجة الفرع.
-                </p>
-                <div>
-                    <label class="block text-xs font-bold text-gray-600 mb-1">ملاحظة (اختياري)</label>
-                    <input
-                        v-model="form.note"
-                        type="text"
-                        maxlength="255"
-                        placeholder="سبب الهالك..."
-                        class="w-full rounded-lg border-gray-300 text-sm"
-                    />
-                </div>
-                <div v-if="form.errors.quantity || form.errors.product_id" class="text-sm text-rose-600 text-center">
-                    {{ form.errors.quantity || form.errors.product_id }}
-                </div>
-                <div class="flex gap-2">
-                    <button
-                        type="button"
-                        class="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 rounded-xl disabled:opacity-50"
-                        :disabled="form.processing"
-                        @click="submitWaste"
-                    >
-                        {{ form.processing ? 'جاري التسجيل...' : 'تأكيد الهالك' }}
-                    </button>
-                    <button
-                        type="button"
-                        class="flex-1 bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold py-2.5 rounded-xl"
-                        :disabled="form.processing"
-                        @click="closeWaste"
-                    >
-                        إلغاء
-                    </button>
                 </div>
             </div>
         </div>

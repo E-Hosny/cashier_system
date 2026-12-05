@@ -51,6 +51,11 @@ class FridgeWasteService
                     'quantity' => $units->count(),
                     'age_days' => $ageDays,
                     'age_label' => $this->ageLabel($ageDays),
+                    'units' => $units->map(fn (FridgeUnitBarcode $unit) => [
+                        'id' => $unit->id,
+                        'unit_code' => $unit->unit_code,
+                        'coded_at' => optional($unit->coded_at)->toDateString(),
+                    ])->values()->all(),
                 ];
             })
             ->sortBy([
@@ -91,82 +96,82 @@ class FridgeWasteService
     }
 
     /**
-     * @return array{wasted_count: int, product_name: string, coded_at: string}
+     * تسجيل هالك لوحدة محددة بباركودها (FU) وخصمها من مخزون التلاجة.
+     *
+     * @return array{
+     *   id: int,
+     *   unit_code: string,
+     *   product_name: string,
+     *   size: string,
+     *   coded_at: ?string
+     * }
      */
-    public function wasteGroup(
+    public function wasteByUnitCode(
         int $tenantId,
         int $branchId,
-        int $productId,
-        string $size,
-        string $codedAtDate,
-        int $quantity,
+        string $unitCode,
         User $user,
         ?string $note = null
     ): array {
-        if ($quantity < 1) {
-            throw new RuntimeException('كمية الهالك يجب أن تكون 1 على الأقل.');
+        $code = strtoupper(trim($unitCode));
+        if ($code === '') {
+            throw new RuntimeException('أدخل أو امسح باركود الوحدة.');
         }
 
-        $codedAtDate = Carbon::parse($codedAtDate)->toDateString();
         $note = $note !== null ? trim($note) : null;
         if ($note === '') {
             $note = null;
         }
 
-        return DB::transaction(function () use (
-            $tenantId,
-            $branchId,
-            $productId,
-            $size,
-            $codedAtDate,
-            $quantity,
-            $user,
-            $note
-        ) {
-            $units = FridgeUnitBarcode::query()
+        return DB::transaction(function () use ($tenantId, $branchId, $code, $user, $note) {
+            $unit = FridgeUnitBarcode::query()
                 ->with('product:id,name')
                 ->where('tenant_id', $tenantId)
-                ->where('branch_id', $branchId)
-                ->where('product_id', $productId)
-                ->where('size', $size)
-                ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
-                ->whereDate('coded_at', $codedAtDate)
-                ->orderBy('coded_at')
-                ->orderBy('id')
+                ->where('unit_code', $code)
                 ->lockForUpdate()
-                ->limit($quantity)
-                ->get();
+                ->first();
 
-            if ($units->count() < $quantity) {
-                throw new RuntimeException(
-                    'الكمية المطلوبة أكبر من المتاح لهذا التاريخ (متاح '.$units->count().').'
-                );
+            if (! $unit) {
+                throw new RuntimeException('كود الوحدة غير معروف.');
             }
 
-            $now = now();
-            foreach ($units as $unit) {
-                $unit->update([
-                    'status' => FridgeUnitBarcode::STATUS_WASTED,
-                    'wasted_at' => $now,
-                    'wasted_by' => $user->id,
-                    'waste_note' => $note,
-                ]);
+            if ((int) $unit->branch_id !== (int) $branchId) {
+                throw new RuntimeException('هذا الكود لا يخص فرع التلاجة الحالي.');
             }
+
+            if ($unit->status === FridgeUnitBarcode::STATUS_WASTED) {
+                throw new RuntimeException('هذه الوحدة مسجّلة كهالك مسبقاً.');
+            }
+
+            if ($unit->status === FridgeUnitBarcode::STATUS_SOLD) {
+                throw new RuntimeException('هذه الوحدة تم بيعها مسبقاً ولا يمكن تسجيلها كهالك.');
+            }
+
+            if ($unit->status !== FridgeUnitBarcode::STATUS_IN_STOCK) {
+                throw new RuntimeException('هذه الوحدة غير متاحة في المخزون.');
+            }
+
+            $unit->update([
+                'status' => FridgeUnitBarcode::STATUS_WASTED,
+                'wasted_at' => now(),
+                'wasted_by' => $user->id,
+                'waste_note' => $note,
+            ]);
 
             BranchFridgeStock::deduct(
                 $branchId,
-                $productId,
-                $size,
-                (float) $quantity,
+                (int) $unit->product_id,
+                (string) ($unit->size ?? ''),
+                1.0,
                 $tenantId
             );
 
-            $productName = $units->first()?->product?->name ?? '—';
-
             return [
-                'wasted_count' => $quantity,
-                'product_name' => $productName,
-                'coded_at' => $codedAtDate,
+                'id' => (int) $unit->id,
+                'unit_code' => $unit->unit_code,
+                'product_name' => $unit->product?->name ?? '—',
+                'size' => (string) ($unit->size ?? ''),
+                'coded_at' => optional($unit->coded_at)->toDateString(),
             ];
         });
     }
