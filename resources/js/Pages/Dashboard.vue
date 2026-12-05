@@ -11,10 +11,20 @@ const canViewSuppliers = computed(() => !!page.props.canViewSuppliers);
 const closingPhotoReportGate = computed(() => page.props.closingPhotoReportGate || null);
 const closingPhotoBlocked = computed(() => !!closingPhotoReportGate.value?.blocked);
 const branchContext = computed(() => page.props.branchContext || {});
+const tenantFeatures = computed(() => page.props.tenantFeatures || {});
+const userPermissions = computed(() => page.props?.auth?.user?.permissions || []);
 
 const roles = computed(() => page.props?.auth?.user?.roles || []);
 const isSuperAdmin = computed(() => roles.value.includes('super admin'));
 const superAdminHub = computed(() => isSuperAdmin.value && branchContext.value.isSuperAdminHub);
+const hasPermission = (...names) => names.some((name) => userPermissions.value.includes(name));
+const canUseFridgeWaste = computed(() =>
+    !!tenantFeatures.value.fridge_waste && (
+        hasPermission('inventory.fridge_waste') ||
+        isSuperAdmin.value ||
+        roles.value.includes('admin')
+    )
+);
 
 const canUseBarista = computed(() => {
   return roles.value.includes('super admin') || roles.value.includes('admin') || roles.value.includes('barista');
@@ -199,6 +209,18 @@ function clearBranch() {
                                 <div class="text-amber-600 text-4xl mb-4">📥</div>
                                 <h3 class="text-lg font-semibold text-gray-700 break-words leading-snug">سحب المواد الخام</h3>
                                 <p class="text-sm text-gray-500 break-words leading-relaxed">استلام بالباركود لمخزون الفرع</p>
+                            </div>
+                        </a>
+
+                        <a
+                            v-if="!isBaristaOnly && !isHrOnly && canUseFridgeWaste"
+                            :href="route('admin.fridge-waste.index')"
+                            class="block p-6 bg-white rounded-lg shadow-lg transform transition hover:scale-105 hover:shadow-xl ring-2 ring-rose-100 min-w-0"
+                        >
+                            <div class="flex flex-col items-stretch w-full text-center min-w-0">
+                                <div class="text-rose-600 text-4xl mb-4">🗑️</div>
+                                <h3 class="text-lg font-semibold text-gray-700 break-words leading-snug">هالك أو هدر التلاجة</h3>
+                                <p class="text-sm text-gray-500 break-words leading-relaxed">عرض بالتواريخ وخصم الهالك من مخزون الفرع</p>
                             </div>
                         </a>
 

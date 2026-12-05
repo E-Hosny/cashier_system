@@ -179,6 +179,50 @@ class CashierController extends Controller
             $price = (float) ($variants->first()['price'] ?? 0);
         }
 
+        $fifoWarning = null;
+        if ($tenant->fridge_fifo_cashier_alert_enabled && $unit->coded_at) {
+            $older = FridgeUnitBarcode::query()
+                ->where('tenant_id', $tenant->id)
+                ->where('branch_id', $branchId)
+                ->where('product_id', $unit->product_id)
+                ->where('size', $unit->size ?? '')
+                ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
+                ->where('id', '!=', $unit->id)
+                ->whereNotNull('coded_at')
+                ->where('coded_at', '<', $unit->coded_at)
+                ->orderBy('coded_at')
+                ->orderBy('id')
+                ->first();
+
+            if ($older) {
+                $olderCount = FridgeUnitBarcode::query()
+                    ->where('tenant_id', $tenant->id)
+                    ->where('branch_id', $branchId)
+                    ->where('product_id', $unit->product_id)
+                    ->where('size', $unit->size ?? '')
+                    ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
+                    ->where('id', '!=', $unit->id)
+                    ->whereNotNull('coded_at')
+                    ->where('coded_at', '<', $unit->coded_at)
+                    ->count();
+
+                $sizeLabel = $unit->size !== '' ? ' ('.$unit->size.')' : '';
+                $fifoWarning = [
+                    'title' => 'تنبيه: يوجد منتج أقدم في التلاجة',
+                    'message' => 'أنت تمسح «'.$product->name.$sizeLabel.'» مكتود بتاريخ '
+                        .$unit->coded_at->format('Y-m-d')
+                        .' بينما ما زال بالتلاجة '
+                        .$olderCount
+                        .' وحدة أقدم (أقدمها '.$older->coded_at->format('Y-m-d')
+                        .'). يُفضَّل بيع الأقدم أولاً حتى لا يفسد.',
+                    'product_name' => $product->name,
+                    'scanned_coded_at' => $unit->coded_at->format('Y-m-d'),
+                    'oldest_coded_at' => $older->coded_at->format('Y-m-d'),
+                    'older_count' => $olderCount,
+                ];
+            }
+        }
+
         return response()->json([
             'success' => true,
             'unit' => [
@@ -193,6 +237,7 @@ class CashierController extends Controller
                 'from_fridge' => true,
                 'require_unit_barcode' => true,
             ],
+            'fifo_warning' => $fifoWarning,
         ]);
     }
 

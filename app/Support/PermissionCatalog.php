@@ -199,6 +199,32 @@ class PermissionCatalog
                 ],
             ],
             [
+                'key' => 'fridge_barcode_sale',
+                'label' => 'التلاجة بالباركود',
+                'feature' => 'fridge_barcode_sale',
+                'permissions' => [
+                    [
+                        'name' => 'inventory.fridge_monitor',
+                        'label' => 'مراقبة أعمار منتجات التلاجة',
+                        'scope' => 'either',
+                        'description' => 'شاشة تمثيل التلاجة حسب تاريخ التكويد وتنبيهات البيع من الأحدث قبل الأقدم',
+                    ],
+                ],
+            ],
+            [
+                'key' => 'fridge_waste',
+                'label' => 'هالك أو هدر التلاجة',
+                'feature' => 'fridge_waste',
+                'permissions' => [
+                    [
+                        'name' => 'inventory.fridge_waste',
+                        'label' => 'هالك أو هدر التلاجة',
+                        'scope' => 'branch',
+                        'description' => 'عرض محتويات تلاجة الفرع بالتواريخ وتسجيل الهالك وخصمه من المخزون',
+                    ],
+                ],
+            ],
+            [
                 'key' => 'tenant_settings',
                 'label' => 'إعدادات البراند',
                 'feature' => null,
@@ -266,6 +292,8 @@ class PermissionCatalog
                 'closing_photos.browse',
                 'closing_photos.submit',
                 'closing_photos.shortages',
+                'inventory.fridge_monitor',
+                'inventory.fridge_waste',
             ],
             'cashier' => [
                 'products.view',

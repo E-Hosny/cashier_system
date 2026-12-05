@@ -10,6 +10,8 @@ use App\Http\Controllers\Admin\SalesReportController;
 use App\Http\Controllers\CashierController;
 use App\Http\Controllers\PurchaseController;
 use App\Http\Controllers\Admin\CategoryController;
+use App\Http\Controllers\Admin\FridgeAgeMonitorController;
+use App\Http\Controllers\Admin\FridgeWasteController;
 use App\Http\Controllers\Admin\FridgeController;
 use App\Http\Controllers\Admin\RawMaterialController;
 use App\Http\Controllers\Admin\InventoryCountController;
@@ -145,6 +147,14 @@ Route::middleware([
     Route::middleware(['permission:inventory.fridge_manage|inventory.manage|inventory.view'])->group(function () {
         Route::get('/raw-materials/fridge/ingredients', [FridgeController::class, 'productIngredients'])->name('admin.fridge.ingredients');
         Route::get('/raw-materials/fridge/labels/{label}/print', [FridgeController::class, 'printLabel'])->name('admin.fridge.labels.print');
+    });
+
+    Route::middleware(['permission:inventory.fridge_monitor'])->group(function () {
+        Route::get('/fridge-monitor', [FridgeAgeMonitorController::class, 'index'])->name('admin.fridge-monitor.index');
+    });
+    Route::middleware(['permission:inventory.fridge_waste'])->group(function () {
+        Route::get('/fridge-waste', [FridgeWasteController::class, 'index'])->name('admin.fridge-waste.index');
+        Route::post('/fridge-waste', [FridgeWasteController::class, 'store'])->name('admin.fridge-waste.store');
     });
     Route::middleware(['permission:inventory.fridge_manage|inventory.manage'])->group(function () {
         Route::post('/raw-materials/fridge/configs', [FridgeController::class, 'storeConfig'])->name('admin.fridge.configs.store');

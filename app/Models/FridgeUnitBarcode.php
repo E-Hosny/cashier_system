@@ -16,6 +16,8 @@ class FridgeUnitBarcode extends Model
 
     public const STATUS_VOID = 'void';
 
+    public const STATUS_WASTED = 'wasted';
+
     protected $fillable = [
         'tenant_id',
         'fridge_pending_label_id',
@@ -30,6 +32,9 @@ class FridgeUnitBarcode extends Model
         'order_id',
         'order_item_id',
         'sold_at',
+        'wasted_at',
+        'wasted_by',
+        'waste_note',
     ];
 
     protected function casts(): array
@@ -38,6 +43,7 @@ class FridgeUnitBarcode extends Model
             'coded_at' => 'datetime',
             'printed_at' => 'datetime',
             'sold_at' => 'datetime',
+            'wasted_at' => 'datetime',
         ];
     }
 
@@ -74,6 +80,11 @@ class FridgeUnitBarcode extends Model
     public function orderItem(): BelongsTo
     {
         return $this->belongsTo(OrderItem::class);
+    }
+
+    public function wastedByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'wasted_by');
     }
 
     public function isInStock(): bool

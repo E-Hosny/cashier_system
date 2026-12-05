@@ -17,6 +17,8 @@ const props = defineProps({
     },
     salesReportShowRefunds: { type: Boolean, default: false },
     fridgeBarcodeSaleEnabled: { type: Boolean, default: false },
+    fridgeFifoCashierAlertEnabled: { type: Boolean, default: false },
+    fridgeWasteEnabled: { type: Boolean, default: false },
     categories: { type: Array, default: () => [] },
     branches: { type: Array, default: () => [] },
 });
@@ -49,6 +51,8 @@ const salesReportRefundsForm = useForm({
 
 const fridgeBarcodeSaleForm = useForm({
     enabled: !!props.fridgeBarcodeSaleEnabled,
+    fifo_cashier_alert: !!props.fridgeFifoCashierAlertEnabled,
+    fridge_waste: !!props.fridgeWasteEnabled,
 });
 
 watch(() => props.fixedSalaryWithdrawLimit, (value) => {
@@ -72,6 +76,24 @@ watch(() => props.fridgeBarcodeSaleEnabled, (value) => {
         return;
     }
     fridgeBarcodeSaleForm.enabled = !!value;
+    if (!value) {
+        fridgeBarcodeSaleForm.fifo_cashier_alert = false;
+        fridgeBarcodeSaleForm.fridge_waste = false;
+    }
+});
+
+watch(() => props.fridgeFifoCashierAlertEnabled, (value) => {
+    if (fridgeBarcodeSaleForm.processing) {
+        return;
+    }
+    fridgeBarcodeSaleForm.fifo_cashier_alert = !!value;
+});
+
+watch(() => props.fridgeWasteEnabled, (value) => {
+    if (fridgeBarcodeSaleForm.processing) {
+        return;
+    }
+    fridgeBarcodeSaleForm.fridge_waste = !!value;
 });
 
 function submitSalaryWithdrawLimit() {
@@ -301,6 +323,39 @@ function saveBranchPrinters(branch) {
                         <input v-model="fridgeBarcodeSaleForm.enabled" type="checkbox" class="rounded border-gray-300" />
                         تفعيل البيع بالباركود لمنتجات التلاجة
                     </label>
+
+                    <div
+                        v-if="fridgeBarcodeSaleForm.enabled"
+                        class="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-2"
+                    >
+                        <label class="flex items-start gap-3 text-sm text-amber-950">
+                            <input
+                                v-model="fridgeBarcodeSaleForm.fifo_cashier_alert"
+                                type="checkbox"
+                                class="rounded border-amber-400 mt-0.5"
+                            />
+                            <span>
+                                <span class="font-bold block">إشعار الكاشير بوجود منتج أقدم</span>
+                                <span class="text-amber-900/80">
+                                    عند مسح وحدة أحدث وما زال نفس الصنف/المقاس موجوداً بتاريخ أقدم، يظهر تنبيه واضح للكاشير ليبيع الأقدم أولاً.
+                                </span>
+                            </span>
+                        </label>
+
+                        <label class="flex items-start gap-3 text-sm text-rose-950 pt-2 border-t border-amber-200/80">
+                            <input
+                                v-model="fridgeBarcodeSaleForm.fridge_waste"
+                                type="checkbox"
+                                class="rounded border-rose-400 mt-0.5"
+                            />
+                            <span>
+                                <span class="font-bold block">تفعيل كارت هالك أو هدر التلاجة</span>
+                                <span class="text-rose-900/80">
+                                    يظهر كارت الهالك في لوحة الفرع (لمن له الصلاحية) لتسجيل الهالك بالتواريخ وخصمه من مخزون التلاجة. غير مفعّل افتراضياً.
+                                </span>
+                            </span>
+                        </label>
+                    </div>
 
                     <div v-if="fridgeBarcodeSaleForm.errors.enabled" class="text-sm text-red-600">
                         {{ fridgeBarcodeSaleForm.errors.enabled }}

@@ -371,6 +371,42 @@
       </div>
     </div>
 
+    <!-- تنبيه FIFO: منتج أقدم في التلاجة -->
+    <div
+      v-if="showFifoWarningModal"
+      class="fixed inset-0 bg-black/60 z-[60] flex items-center justify-center p-4"
+      @click.self="closeFifoWarningModal"
+    >
+      <div class="bg-white rounded-2xl shadow-2xl p-5 sm:p-6 w-full max-w-md border-4 border-amber-400" dir="rtl">
+        <div class="text-center mb-3">
+          <div class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-amber-100 text-3xl mb-2">⚠️</div>
+          <h3 class="text-lg font-black text-amber-950">{{ fifoWarning?.title || 'تنبيه من التلاجة' }}</h3>
+        </div>
+        <p class="text-sm sm:text-base text-gray-800 leading-relaxed text-center font-semibold whitespace-pre-line">
+          {{ fifoWarning?.message }}
+        </p>
+        <div v-if="fifoWarning" class="mt-4 grid grid-cols-2 gap-2 text-center text-xs">
+          <div class="rounded-xl bg-rose-50 border border-rose-200 px-2 py-2">
+            <div class="text-rose-700 font-bold">أقدم متبقي</div>
+            <div class="font-black text-rose-900 text-sm mt-0.5">{{ fifoWarning.oldest_coded_at }}</div>
+            <div class="text-rose-800 mt-0.5">{{ fifoWarning.older_count }} وحدة</div>
+          </div>
+          <div class="rounded-xl bg-emerald-50 border border-emerald-200 px-2 py-2">
+            <div class="text-emerald-700 font-bold">الممسوح الآن</div>
+            <div class="font-black text-emerald-900 text-sm mt-0.5">{{ fifoWarning.scanned_coded_at }}</div>
+            <div class="text-emerald-800 mt-0.5">أحدث من الأقدم</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="mt-5 w-full bg-amber-500 hover:bg-amber-600 text-white font-black py-3 rounded-xl text-base"
+          @click="closeFifoWarningModal"
+        >
+          تمام، فهمت
+        </button>
+      </div>
+    </div>
+
     <!-- نافذة: المنتج متوفر في التلاجة -->
     <div
       v-if="showFridgeAvailableModal"
@@ -751,6 +787,8 @@ export default {
       fridgeUnitScanLoading: false,
       fridgeUnitScanError: '',
       fridgeUnitScanTimer: null,
+      showFifoWarningModal: false,
+      fifoWarning: null,
       rawCart: [],
       orderId: null,
       iframeVisible: false,
@@ -1141,7 +1179,12 @@ export default {
         });
         this.fridgeUnitScanCode = '';
         this.fridgeUnitScanError = '';
-        this.focusFridgeUnitScan();
+        if (res.data?.fifo_warning) {
+          this.fifoWarning = res.data.fifo_warning;
+          this.showFifoWarningModal = true;
+        } else {
+          this.focusFridgeUnitScan();
+        }
       } catch (err) {
         this.fridgeUnitScanError = err?.response?.data?.message || 'تعذر قراءة كود الوحدة.';
         this.fridgeUnitScanCode = '';
@@ -1149,6 +1192,11 @@ export default {
       } finally {
         this.fridgeUnitScanLoading = false;
       }
+    },
+    closeFifoWarningModal() {
+      this.showFifoWarningModal = false;
+      this.fifoWarning = null;
+      this.focusFridgeUnitScan();
     },
     addFridgeToCart(product) {
       if (this.fridgeProductRequiresBarcode(product)) {
