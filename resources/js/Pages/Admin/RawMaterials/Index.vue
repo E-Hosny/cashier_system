@@ -41,6 +41,8 @@
       :fridge="fridge"
       :is-central-view="isCentralView"
       :can-manage="canManageFridge"
+      :can-direct-assign="canDirectAssign"
+      :hub-branches="hubBranches"
       :view-scope="viewScopeSelect"
     />
 
@@ -508,8 +510,11 @@
           أدخل عدد القطع المراد تكويدها (تُسحب لاحقاً من الفرع عبر الباركود).
         </p>
 
+        <p v-else-if="printModal.assigned" class="no-print text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg py-2 px-3 mb-4">
+          تم تحويل الكود إلى مخزون فرع {{ printModal.assignedBranchName }}.
+        </p>
         <p v-else class="no-print text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg py-2 px-3 mb-4">
-          تم تكويد {{ printModal.piece_count }} {{ printModal.unit || 'قطعة' }} — بانتظار سحب الفرع.
+          تم تكويد {{ printModal.piece_count }} {{ printModal.unit || 'قطعة' }} — اطبعه أو حوّله مباشرة لفرع.
         </p>
 
         <div v-if="!printModal.created" class="no-print">
@@ -533,7 +538,22 @@
             </div>
           </div>
 
-          <p class="no-print text-xs text-gray-600 mb-4">
+          <div v-if="canDirectAssign && !printModal.assigned" class="no-print mb-4 space-y-2 border border-emerald-200 rounded-lg p-3 bg-emerald-50/50">
+            <label class="block text-sm font-semibold text-gray-800">تحويل مباشر لمخزون فرع</label>
+            <select v-model="printModal.assignBranchId" class="w-full border rounded-lg p-2.5 text-sm bg-white">
+              <option value="">اختر الفرع...</option>
+              <option v-for="b in hubBranches" :key="b.id" :value="String(b.id)">{{ b.name }}</option>
+            </select>
+            <button
+              type="button"
+              class="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 text-sm font-bold disabled:opacity-50"
+              :disabled="!printModal.assignBranchId || printModal.assigning"
+              @click="assignPrintLabelToBranch"
+            >
+              {{ printModal.assigning ? 'جاري التحويل...' : 'تحويل للفرع الآن' }}
+            </button>
+          </div>
+          <p v-else-if="!printModal.assigned" class="no-print text-xs text-gray-600 mb-4">
             يُسحب الكود من الفرع لإضافة الكمية لمخزون ذلك الفرع.
           </p>
         </div>
@@ -551,7 +571,7 @@
             متابعة للطباعة
           </button>
           <button
-            v-else
+            v-else-if="!printModal.assigned"
             type="button"
             class="px-4 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700"
             @click="doPrint"
@@ -660,14 +680,34 @@
             <svg ref="combinedBarcodeSvgPreview" class="max-w-full h-auto"></svg>
           </div>
           <p class="font-mono text-center text-sm break-all mb-4">{{ combineModal.label_code }}</p>
+
+          <div v-if="combineModal.assigned" class="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900 font-semibold">
+            تم تحويل الكود إلى مخزون فرع {{ combineModal.assignedBranchName }}.
+          </div>
+          <div v-else-if="canDirectAssign" class="mb-4 space-y-2 border border-emerald-200 rounded-lg p-3 bg-emerald-50/50">
+            <label class="block text-sm font-semibold text-gray-800">تحويل مباشر لمخزون فرع</label>
+            <select v-model="combineModal.assignBranchId" class="w-full border rounded-lg p-2.5 text-sm bg-white">
+              <option value="">اختر الفرع...</option>
+              <option v-for="b in hubBranches" :key="b.id" :value="String(b.id)">{{ b.name }}</option>
+            </select>
+            <button
+              type="button"
+              class="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 text-sm font-bold disabled:opacity-50"
+              :disabled="!combineModal.assignBranchId || combineModal.assigning"
+              @click="assignCombinedLabelToBranch"
+            >
+              {{ combineModal.assigning ? 'جاري التحويل...' : 'تحويل للفرع الآن' }}
+            </button>
+          </div>
+
           <div class="flex gap-2 justify-end flex-wrap">
             <a
-              v-if="combineModal.labelId"
+              v-if="combineModal.labelId && !combineModal.assigned"
               :href="route('admin.raw-materials.labels.print', combineModal.labelId)"
               target="_blank"
               class="btn-indigo"
             >🖨️ صفحة طباعة</a>
-            <button type="button" class="btn-blue-outline" @click="doPrintCombined">طباعة</button>
+            <button v-if="!combineModal.assigned" type="button" class="btn-blue-outline" @click="doPrintCombined">طباعة</button>
             <button type="button" class="btn-gray" @click="closeCombineModal">إغلاق</button>
           </div>
         </template>
@@ -775,6 +815,15 @@ export default {
     canManageRawCategories() {
       return this.isSuperAdmin;
     },
+    userPermissions() {
+      return this.$page?.props?.auth?.user?.permissions || [];
+    },
+    canDirectAssign() {
+      return this.isCentralView && (
+        this.isSuperAdmin
+        || this.userPermissions.includes('inventory.direct_branch_transfer')
+      );
+    },
     showTableTools() {
       return !this.isCashier && (this.isAdmin || this.isSuperAdmin);
     },
@@ -803,7 +852,12 @@ export default {
         materialName: '',
         piece_count: 1,
         created: false,
+        labelId: null,
         label_code: '',
+        assignBranchId: '',
+        assigning: false,
+        assigned: false,
+        assignedBranchName: '',
       },
       branchStockEdit: {
         productId: null,
@@ -821,6 +875,10 @@ export default {
         labelId: null,
         label_code: '',
         resultItems: [],
+        assignBranchId: '',
+        assigning: false,
+        assigned: false,
+        assignedBranchName: '',
       },
     };
   },
@@ -892,7 +950,12 @@ export default {
         materialName: material.name,
         piece_count: 1,
         created: false,
+        labelId: null,
         label_code: '',
+        assignBranchId: '',
+        assigning: false,
+        assigned: false,
+        assignedBranchName: '',
       };
     },
     closePrintModal() {
@@ -908,10 +971,62 @@ export default {
         labelId: null,
         label_code: '',
         resultItems: [],
+        assignBranchId: '',
+        assigning: false,
+        assigned: false,
+        assignedBranchName: '',
       };
     },
     closeCombineModal() {
       this.combineModal.open = false;
+    },
+    assignPrintLabelToBranch() {
+      if (!this.printModal.labelId || !this.printModal.assignBranchId || this.printModal.assigning) return;
+      this.printModal.assigning = true;
+      window.axios
+        .post(route('admin.raw-materials.labels.assign-to-branch'), {
+          label_id: this.printModal.labelId,
+          branch_id: Number(this.printModal.assignBranchId),
+        })
+        .then((res) => {
+          const d = res.data || {};
+          this.printModal.assigned = true;
+          this.printModal.assignedBranchName = d.branch_name || '';
+          this.pendingLabelsLocal = this.pendingLabelsLocal.filter((row) => row.id !== this.printModal.labelId);
+          const m = this.rawMaterialsLocal.find((x) => x.id === this.printModal.materialId);
+          if (m) {
+            const n = parseFloat(this.printModal.piece_count) || 0;
+            m.pending_pieces = Math.max(0, (parseFloat(m.pending_pieces) || 0) - n);
+          }
+          alert(d.message || 'تم التحويل بنجاح.');
+        })
+        .catch((err) => {
+          alert(err?.response?.data?.message || 'تعذر تحويل الكود للفرع.');
+        })
+        .finally(() => {
+          this.printModal.assigning = false;
+        });
+    },
+    assignCombinedLabelToBranch() {
+      if (!this.combineModal.labelId || !this.combineModal.assignBranchId || this.combineModal.assigning) return;
+      this.combineModal.assigning = true;
+      window.axios
+        .post(route('admin.raw-materials.labels.assign-to-branch'), {
+          label_id: this.combineModal.labelId,
+          branch_id: Number(this.combineModal.assignBranchId),
+        })
+        .then((res) => {
+          const d = res.data || {};
+          this.combineModal.assigned = true;
+          this.combineModal.assignedBranchName = d.branch_name || '';
+          alert(d.message || 'تم التحويل بنجاح.');
+        })
+        .catch((err) => {
+          alert(err?.response?.data?.message || 'تعذر تحويل الكود للفرع.');
+        })
+        .finally(() => {
+          this.combineModal.assigning = false;
+        });
     },
     toggleCombineSelection(id) {
       const idx = this.combineModal.selectedIds.indexOf(id);
@@ -946,6 +1061,9 @@ export default {
           this.combineModal.label_code = d.label_code || '';
           this.combineModal.resultItems = d.items || [];
           this.combineModal.selectedIds = [];
+          this.combineModal.assignBranchId = '';
+          this.combineModal.assigned = false;
+          this.combineModal.assignedBranchName = '';
 
           this.$nextTick(() => {
             if (!this.combineModal.label_code) return;
@@ -982,9 +1100,13 @@ export default {
         .then((res) => {
           const d = res.data || {};
           this.printModal.created = true;
+          this.printModal.labelId = d.id || null;
           this.printModal.label_code = d.label_code || '';
           this.printModal.consume_amount = d.consume_amount || null;
           this.printModal.unit = d.unit || '';
+          this.printModal.assignBranchId = '';
+          this.printModal.assigned = false;
+          this.printModal.assignedBranchName = '';
 
           // Update pending pieces immediately on the list.
           const m = this.rawMaterialsLocal.find((x) => x.id === this.printModal.materialId);

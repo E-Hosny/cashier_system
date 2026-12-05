@@ -130,11 +130,12 @@ function submit() {
                                 <th class="border p-2">المنتج</th>
                                 <th class="border p-2">الوحدات</th>
                                 <th class="border p-2">الكود</th>
+                                <th class="border p-2">بواسطة</th>
                             </tr>
                         </thead>
                         <tbody>
                             <tr v-if="!todayPulls.length">
-                                <td colspan="4" class="text-center p-6 text-gray-500">لا توجد مسحوبات في يوم العمل المحدد.</td>
+                                <td colspan="5" class="text-center p-6 text-gray-500">لا توجد مسحوبات في يوم العمل المحدد.</td>
                             </tr>
                             <tr v-for="pull in todayPulls" :key="pull.id">
                                 <td class="border p-2 text-center align-top">{{ pull.received_at }}</td>
@@ -157,6 +158,9 @@ function submit() {
                                     <template v-else>{{ pull.unit_count }}</template>
                                 </td>
                                 <td class="border p-2 text-center font-mono text-xs align-top">{{ pull.label_code }}</td>
+                                <td class="border p-2 text-center text-sm align-top">
+                                    {{ pull.received_by_name || '—' }}
+                                </td>
                             </tr>
                         </tbody>
                     </table>

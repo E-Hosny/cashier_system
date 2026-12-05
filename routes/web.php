@@ -158,6 +158,12 @@ Route::middleware([
         Route::put('/raw-materials/fridge/branch/{branch}/stocks/{config}', [FridgeController::class, 'updateBranchStock'])
             ->name('admin.fridge.branch-stock.update');
     });
+    Route::middleware(['permission:inventory.direct_branch_transfer'])->group(function () {
+        Route::post('/raw-materials/labels/assign-to-branch', [RawMaterialController::class, 'assignLabelToBranch'])
+            ->name('admin.raw-materials.labels.assign-to-branch');
+        Route::post('/raw-materials/fridge/labels/assign-to-branch', [FridgeController::class, 'assignLabelToBranch'])
+            ->name('admin.fridge.labels.assign-to-branch');
+    });
 
     Route::middleware(['permission:inventory.view|inventory.manage'])->group(function () {
         Route::get('/raw-materials/pending-receive', [RawMaterialController::class, 'receiveByBarcodeForm'])->name('admin.raw-materials.pending-receive');

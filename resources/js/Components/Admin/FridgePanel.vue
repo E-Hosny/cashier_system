@@ -9,6 +9,8 @@ const props = defineProps({
     fridge: { type: Object, required: true },
     isCentralView: { type: Boolean, default: true },
     canManage: { type: Boolean, default: false },
+    canDirectAssign: { type: Boolean, default: false },
+    hubBranches: { type: Array, default: () => [] },
     viewScope: { type: String, default: 'central' },
 });
 
@@ -17,7 +19,19 @@ const configs = ref([...(props.fridge?.configs || [])]);
 const archivedConfigs = ref([...(props.fridge?.archivedConfigs || [])]);
 const showConfigForm = ref(false);
 const editingConfig = ref(null);
-const printModal = ref({ open: false, configId: null, labelId: null, productName: '', unit_count: 1, label_code: '', created: false });
+const printModal = ref({
+    open: false,
+    configId: null,
+    labelId: null,
+    productName: '',
+    unit_count: 1,
+    label_code: '',
+    created: false,
+    assignBranchId: '',
+    assigning: false,
+    assigned: false,
+    assignedBranchName: '',
+});
 const barcodeSvg = ref(null);
 
 /** @type {import('vue').Ref<Record<number, { selected: boolean, unit_count: number }>>} */
@@ -29,6 +43,10 @@ const combinedModal = ref({
     label_code: '',
     labelId: null,
     resultLines: [],
+    assignBranchId: '',
+    assigning: false,
+    assigned: false,
+    assignedBranchName: '',
 });
 const combinedBarcodeSvg = ref(null);
 const branchStockEdit = ref({ configId: null, quantity: '' });
@@ -69,7 +87,17 @@ function openCombinedModal() {
         alert('اختر منتجين على الأقل من الجدول (مربع الاختيار).');
         return;
     }
-    combinedModal.value = { open: true, created: false, label_code: '', labelId: null, resultLines: [] };
+    combinedModal.value = {
+        open: true,
+        created: false,
+        label_code: '',
+        labelId: null,
+        resultLines: [],
+        assignBranchId: '',
+        assigning: false,
+        assigned: false,
+        assignedBranchName: '',
+    };
 }
 
 function submitCombinedPrint() {
@@ -86,6 +114,9 @@ function submitCombinedPrint() {
             combinedModal.value.label_code = d.label_code || '';
             combinedModal.value.labelId = d.id || null;
             combinedModal.value.resultLines = d.items || [];
+            combinedModal.value.assignBranchId = '';
+            combinedModal.value.assigned = false;
+            combinedModal.value.assignedBranchName = '';
 
             items.forEach((item) => {
                 const c = configs.value.find((x) => x.id === item.fridge_product_config_id);
@@ -103,6 +134,51 @@ function submitCombinedPrint() {
             nextTick(() => renderBarcode(combinedBarcodeSvg.value, combinedModal.value.label_code));
         })
         .catch((err) => alert(err?.response?.data?.message || 'حدث خطأ.'));
+}
+
+function assignFridgeLabel(modalRef) {
+    if (!modalRef.value.labelId || !modalRef.value.assignBranchId || modalRef.value.assigning) return;
+    modalRef.value.assigning = true;
+    window.axios
+        .post(route('admin.fridge.labels.assign-to-branch'), {
+            label_id: modalRef.value.labelId,
+            branch_id: Number(modalRef.value.assignBranchId),
+        })
+        .then((res) => {
+            const d = res.data || {};
+            modalRef.value.assigned = true;
+            modalRef.value.assignedBranchName = d.branch_name || '';
+            if (modalRef === printModal) {
+                const c = configs.value.find((x) => x.id === printModal.value.configId);
+                if (c) {
+                    const n = parseFloat(printModal.value.unit_count) || 0;
+                    c.pending_units = Math.max(0, (parseFloat(c.pending_units) || 0) - n);
+                }
+            } else if (modalRef === combinedModal) {
+                (combinedModal.value.resultLines || []).forEach((row) => {
+                    const c = configs.value.find((x) => x.id === row.fridge_product_config_id);
+                    if (c) {
+                        const n = parseFloat(row.unit_count) || 0;
+                        c.pending_units = Math.max(0, (parseFloat(c.pending_units) || 0) - n);
+                    }
+                });
+            }
+            alert(d.message || 'تم التحويل بنجاح.');
+        })
+        .catch((err) => {
+            alert(err?.response?.data?.message || 'تعذر تحويل الكود للفرع.');
+        })
+        .finally(() => {
+            modalRef.value.assigning = false;
+        });
+}
+
+function assignPrintLabelToBranch() {
+    assignFridgeLabel(printModal);
+}
+
+function assignCombinedLabelToBranch() {
+    assignFridgeLabel(combinedModal);
 }
 
 const deductModes = [
@@ -334,10 +410,15 @@ function openPrint(cfg) {
     printModal.value = {
         open: true,
         configId: cfg.id,
+        labelId: null,
         productName: cfg.product_name + (cfg.size ? ` (${translateSize(cfg.size)})` : ''),
         unit_count: 1,
         label_code: '',
         created: false,
+        assignBranchId: '',
+        assigning: false,
+        assigned: false,
+        assignedBranchName: '',
     };
 }
 
@@ -353,6 +434,9 @@ function submitPrint() {
             printModal.value.created = true;
             printModal.value.label_code = res.data?.label_code || '';
             printModal.value.labelId = res.data?.id || null;
+            printModal.value.assignBranchId = '';
+            printModal.value.assigned = false;
+            printModal.value.assignedBranchName = '';
             const c = configs.value.find((x) => x.id === printModal.value.configId);
             if (c) {
                 c.pending_units = (parseFloat(c.pending_units) || 0) + n;
@@ -939,8 +1023,28 @@ function goToBranchScope(branchId) {
                     </ul>
                     <svg ref="combinedBarcodeSvg" class="mx-auto mb-2"></svg>
                     <p class="font-mono text-center text-sm break-all mb-3">{{ combinedModal.label_code }}</p>
+
+                    <div v-if="combinedModal.assigned" class="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900 font-semibold">
+                        تم تحويل الكود إلى تلاجة فرع {{ combinedModal.assignedBranchName }}.
+                    </div>
+                    <div v-else-if="canDirectAssign" class="mb-3 space-y-2 border border-emerald-200 rounded-lg p-3 bg-emerald-50/50">
+                        <label class="block text-sm font-semibold text-gray-800">تحويل مباشر لتلاجة فرع</label>
+                        <select v-model="combinedModal.assignBranchId" class="w-full border rounded-lg p-2.5 text-sm bg-white">
+                            <option value="">اختر الفرع...</option>
+                            <option v-for="b in hubBranches" :key="b.id" :value="String(b.id)">{{ b.name }}</option>
+                        </select>
+                        <button
+                            type="button"
+                            class="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 text-sm font-bold disabled:opacity-50"
+                            :disabled="!combinedModal.assignBranchId || combinedModal.assigning"
+                            @click="assignCombinedLabelToBranch"
+                        >
+                            {{ combinedModal.assigning ? 'جاري التحويل...' : 'تحويل للفرع الآن' }}
+                        </button>
+                    </div>
+
                     <a
-                        v-if="combinedModal.labelId"
+                        v-if="combinedModal.labelId && !combinedModal.assigned"
                         :href="route('admin.fridge.labels.print', combinedModal.labelId)"
                         target="_blank"
                         class="btn-primary w-full block text-center"
@@ -958,13 +1062,33 @@ function goToBranchScope(branchId) {
                     <button type="button" class="btn-primary w-full" @click="submitPrint">إنشاء باركود</button>
                 </template>
                 <template v-else>
-                    <p class="text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 text-sm mb-3">
-                        تم التكويد — عند مسح الفرع تُضاف الوحدات للتلاجة فقط (بدون خصم مقادير).
+                    <p v-if="printModal.assigned" class="text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-2 text-sm mb-3">
+                        تم تحويل الكود إلى تلاجة فرع {{ printModal.assignedBranchName }}.
+                    </p>
+                    <p v-else class="text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 text-sm mb-3">
+                        تم التكويد — اطبعه أو حوّله مباشرة لفرع.
                     </p>
                     <svg ref="barcodeSvg" class="mx-auto"></svg>
                     <p class="font-mono text-center text-sm mt-2 break-all">{{ printModal.label_code }}</p>
+
+                    <div v-if="canDirectAssign && !printModal.assigned" class="mt-3 mb-2 space-y-2 border border-emerald-200 rounded-lg p-3 bg-emerald-50/50">
+                        <label class="block text-sm font-semibold text-gray-800">تحويل مباشر لتلاجة فرع</label>
+                        <select v-model="printModal.assignBranchId" class="w-full border rounded-lg p-2.5 text-sm bg-white">
+                            <option value="">اختر الفرع...</option>
+                            <option v-for="b in hubBranches" :key="b.id" :value="String(b.id)">{{ b.name }}</option>
+                        </select>
+                        <button
+                            type="button"
+                            class="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 text-sm font-bold disabled:opacity-50"
+                            :disabled="!printModal.assignBranchId || printModal.assigning"
+                            @click="assignPrintLabelToBranch"
+                        >
+                            {{ printModal.assigning ? 'جاري التحويل...' : 'تحويل للفرع الآن' }}
+                        </button>
+                    </div>
+
                     <a
-                        v-if="printModal.labelId"
+                        v-if="printModal.labelId && !printModal.assigned"
                         :href="route('admin.fridge.labels.print', printModal.labelId)"
                         target="_blank"
                         class="btn-primary w-full mt-4 block text-center"
