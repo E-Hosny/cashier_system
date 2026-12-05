@@ -126,6 +126,8 @@ class RawMaterialController extends Controller
 
         $fridgeBranchId = $viewScope !== 'central' ? (int) $viewScope : null;
 
+        $tenant = $request->user()?->tenant;
+
         return Inertia::render('Admin/RawMaterials/Index', [
             'rawMaterials' => $rawMaterials,
             'pendingLabelsForBundle' => $viewScope === 'central' ? $this->pendingLabelsForBundlePayload() : [],
@@ -133,6 +135,7 @@ class RawMaterialController extends Controller
             'hubBranches' => $hubBranches,
             'branchDetail' => $branchDetail,
             'fridge' => FridgeController::buildIndexPayload($fridgeBranchId),
+            'fridgeBarcodeSaleEnabled' => (bool) ($tenant?->fridge_barcode_sale_enabled),
             'filters' => [
                 'category_id' => $categoryId,
                 'view_scope' => $viewScope,

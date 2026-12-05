@@ -10,7 +10,25 @@ const props = defineProps({
     maxBusinessDay: { type: String, default: '' },
     businessDayLabel: { type: String, default: '' },
     branchName: { type: String, default: '' },
+    fridgeBarcodeSaleEnabled: { type: Boolean, default: false },
 });
+
+function unitPrintLabel(pull) {
+    const s = pull.unit_print?.status;
+    if (!pull.unit_print?.total) return '—';
+    if (s === 'printed') return `تم الطباعة (${pull.unit_print.printed})`;
+    if (s === 'partial') return `جزئي ${pull.unit_print.printed}/${pull.unit_print.total}`;
+    if (s === 'unprinted') return `بدون طباعة (${pull.unit_print.total})`;
+    return '—';
+}
+
+function unitPrintClass(pull) {
+    const s = pull.unit_print?.status;
+    if (s === 'printed') return 'text-emerald-700 bg-emerald-50';
+    if (s === 'partial') return 'text-amber-800 bg-amber-50';
+    if (s === 'unprinted') return 'text-rose-700 bg-rose-50';
+    return 'text-gray-500';
+}
 
 const page = usePage();
 const labelInput = ref(null);
@@ -131,11 +149,12 @@ function submit() {
                                 <th class="border p-2">الوحدات</th>
                                 <th class="border p-2">الكود</th>
                                 <th class="border p-2">بواسطة</th>
+                                <th v-if="fridgeBarcodeSaleEnabled" class="border p-2">طباعة الوحدات</th>
                             </tr>
                         </thead>
                         <tbody>
                             <tr v-if="!todayPulls.length">
-                                <td colspan="5" class="text-center p-6 text-gray-500">لا توجد مسحوبات في يوم العمل المحدد.</td>
+                                <td :colspan="fridgeBarcodeSaleEnabled ? 6 : 5" class="text-center p-6 text-gray-500">لا توجد مسحوبات في يوم العمل المحدد.</td>
                             </tr>
                             <tr v-for="pull in todayPulls" :key="pull.id">
                                 <td class="border p-2 text-center align-top">{{ pull.received_at }}</td>
@@ -160,6 +179,26 @@ function submit() {
                                 <td class="border p-2 text-center font-mono text-xs align-top">{{ pull.label_code }}</td>
                                 <td class="border p-2 text-center text-sm align-top">
                                     {{ pull.received_by_name || '—' }}
+                                </td>
+                                <td v-if="fridgeBarcodeSaleEnabled" class="border p-2 text-center align-top">
+                                    <template v-if="pull.unit_print?.total">
+                                        <div
+                                            class="inline-block text-xs font-semibold px-2 py-1 rounded mb-2"
+                                            :class="unitPrintClass(pull)"
+                                        >
+                                            {{ unitPrintLabel(pull) }}
+                                        </div>
+                                        <div>
+                                            <a
+                                                :href="route('admin.fridge.labels.unit-print', pull.id)"
+                                                target="_blank"
+                                                class="inline-block bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg"
+                                            >
+                                                🖨️ طباعة أكواد الوحدات
+                                            </a>
+                                        </div>
+                                    </template>
+                                    <span v-else class="text-gray-400 text-xs">لا أكواد وحدات</span>
                                 </td>
                             </tr>
                         </tbody>

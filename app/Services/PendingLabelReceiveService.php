@@ -14,6 +14,10 @@ use Illuminate\Validation\ValidationException;
 
 class PendingLabelReceiveService
 {
+    public function __construct(
+        private FridgeUnitBarcodeService $unitBarcodes
+    ) {}
+
     /**
      * استلام كود مواد خام إلى فرع (نفس أثر سحب الفرع).
      *
@@ -144,11 +148,13 @@ class PendingLabelReceiveService
                 'received_at' => now(),
                 'received_by' => $user?->id,
             ]);
+
+            $this->unitBarcodes->createUnitsForReceivedLabel($label->fresh(['items']));
         });
 
         return [
             'line_count' => $count,
-            'label' => $label->fresh(['product', 'branch', 'receivedBy', 'items.product']),
+            'label' => $label->fresh(['product', 'branch', 'receivedBy', 'items.product', 'unitBarcodes']),
         ];
     }
 }

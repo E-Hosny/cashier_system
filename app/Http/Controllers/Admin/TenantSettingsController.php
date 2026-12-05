@@ -36,6 +36,7 @@ class TenantSettingsController extends Controller
                 'full_unlock_day' => (int) ($tenant->fixed_salary_full_unlock_day ?? 29),
             ],
             'salesReportShowRefunds' => (bool) $tenant->sales_report_show_refunds,
+            'fridgeBarcodeSaleEnabled' => (bool) $tenant->fridge_barcode_sale_enabled,
             'categories' => $categories,
             'branches' => Branch::query()
                 ->where('tenant_id', $tenant->id)
@@ -88,6 +89,28 @@ class TenantSettingsController extends Controller
 
         return redirect()->route('admin.tenant-settings.index')
             ->with('success', 'تم حفظ إعداد عرض المرتجعات في تقرير المبيعات.');
+    }
+
+    public function updateFridgeBarcodeSale(Request $request): RedirectResponse
+    {
+        abort_unless(Auth::user()?->can('tenant.settings'), 403);
+
+        $data = $request->validate([
+            'enabled' => 'required|boolean',
+        ]);
+
+        $tenant = $this->currentTenant();
+        $tenant->update([
+            'fridge_barcode_sale_enabled' => (bool) $data['enabled'],
+        ]);
+
+        return redirect()->route('admin.tenant-settings.index')
+            ->with(
+                'success',
+                $tenant->fridge_barcode_sale_enabled
+                    ? 'تم تفعيل بيع منتجات التلاجة بالباركود. استثنِ المنتجات من جدول التلاجة إن لزم.'
+                    : 'تم إيقاف بيع منتجات التلاجة بالباركود.'
+            );
     }
 
     public function updateBranchPrinters(Request $request, Branch $branch): RedirectResponse

@@ -67,6 +67,11 @@ class FridgePendingLabel extends Model
         return $this->hasMany(FridgePendingLabelItem::class, 'fridge_pending_label_id');
     }
 
+    public function unitBarcodes(): HasMany
+    {
+        return $this->hasMany(FridgeUnitBarcode::class, 'fridge_pending_label_id');
+    }
+
     public function isCombined(): bool
     {
         return $this->items()->count() > 1;

@@ -11,7 +11,10 @@ use App\Models\FridgePendingLabel;
 use App\Models\FridgePendingLabelItem;
 use App\Models\FridgeProductConfig;
 use App\Models\Product;
+use App\Models\FridgeUnitBarcode;
+use App\Models\Tenant;
 use App\Services\FridgeInventoryService;
+use App\Services\FridgeUnitBarcodeService;
 use App\Services\PendingLabelReceiveService;
 use App\Support\BranchContext;
 use Carbon\Carbon;
@@ -25,7 +28,8 @@ use Symfony\Component\HttpFoundation\RedirectResponse;
 class FridgeController extends Controller
 {
     public function __construct(
-        private FridgeInventoryService $fridgeService
+        private FridgeInventoryService $fridgeService,
+        private FridgeUnitBarcodeService $unitBarcodeService
     ) {}
 
     private function requireHubRoles(): void
@@ -76,6 +80,7 @@ class FridgeController extends Controller
                 'deduct_on_sale' => $c->deduct_on_sale,
                 'is_active' => (bool) $c->is_active,
                 'exclude_from_closing_count' => (bool) $c->exclude_from_closing_count,
+                'exclude_from_barcode_sale' => (bool) $c->exclude_from_barcode_sale,
                 'ingredient_rules' => $c->ingredientRules->map(fn ($r) => [
                     'raw_material_id' => $r->raw_material_id,
                     'name' => $r->rawMaterial?->name,
@@ -374,6 +379,31 @@ class FridgeController extends Controller
         );
     }
 
+    public function toggleBarcodeSaleExclusion(FridgeProductConfig $config): RedirectResponse
+    {
+        $user = auth()->user();
+        if (! $user || ! $user->can('inventory.manage')) {
+            abort(403);
+        }
+        if (! $this->isCentralHub()) {
+            abort(403);
+        }
+        if (! $config->is_active) {
+            return back()->withErrors(['fridge' => 'لا يمكن تعديل استثناء منتج مؤرشف. استعده أولاً.']);
+        }
+
+        $config->update([
+            'exclude_from_barcode_sale' => ! $config->exclude_from_barcode_sale,
+        ]);
+
+        return back()->with(
+            'success',
+            $config->exclude_from_barcode_sale
+                ? 'تم استثناء المنتج من البيع بالباركود — يمكن إضافته يدوياً من الكاشير.'
+                : 'المنتج يتطلب مسح باركود الوحدة عند البيع من الكاشير.'
+        );
+    }
+
     public function destroyConfig(FridgeProductConfig $config): RedirectResponse
     {
         $this->requireHubRoles();
@@ -631,16 +661,22 @@ class FridgeController extends Controller
 
         [$dayStart, $dayEnd] = Employee::businessDayBoundsForAnchor($selectedDate);
 
+        $tenant = Tenant::query()->find($user->tenant_id);
+        $barcodeSaleEnabled = (bool) ($tenant?->fridge_barcode_sale_enabled);
+
         $todayPulls = FridgePendingLabel::query()
-            ->with(['product:id,name', 'items.product:id,name', 'receivedBy:id,name'])
+            ->with(['product:id,name', 'items.product:id,name', 'receivedBy:id,name', 'unitBarcodes:id,fridge_pending_label_id,printed_at'])
             ->where('branch_id', $branchId)
             ->where('status', FridgePendingLabel::STATUS_RECEIVED)
             ->whereBetween('received_at', [$dayStart, $dayEnd])
             ->orderByDesc('received_at')
             ->get()
-            ->map(function (FridgePendingLabel $l) {
+            ->map(function (FridgePendingLabel $l) use ($barcodeSaleEnabled) {
                 $lines = $l->resolveLines();
                 $combined = $lines->count() > 1;
+                $printStatus = $barcodeSaleEnabled
+                    ? $this->unitBarcodeService->printStatusForLabel($l)
+                    : ['total' => 0, 'printed' => 0, 'unprinted' => 0, 'status' => 'none'];
 
                 return [
                     'id' => $l->id,
@@ -657,6 +693,7 @@ class FridgeController extends Controller
                         'unit_count' => (float) $item->unit_count,
                         'size' => $item->size,
                     ])->values()->all() : [],
+                    'unit_print' => $printStatus,
                 ];
             });
 
@@ -666,7 +703,69 @@ class FridgeController extends Controller
             'maxBusinessDay' => $maxBusinessDay,
             'businessDayLabel' => Employee::periodTextForAnchorDate($selectedDate),
             'branchName' => Branch::find($branchId)?->name ?? '',
+            'fridgeBarcodeSaleEnabled' => $barcodeSaleEnabled,
         ]);
+    }
+
+    public function printUnitLabels(Request $request, FridgePendingLabel $label)
+    {
+        $user = auth()->user();
+        if (! $user || ! $user->canAny(['inventory.fridge_pull', 'inventory.fridge_manage', 'inventory.manage'])) {
+            abort(403);
+        }
+
+        abort_unless((int) $label->tenant_id === (int) $user->tenant_id, 403);
+        abort_unless($label->status === FridgePendingLabel::STATUS_RECEIVED, 404);
+
+        if (BranchContext::hasBranch()) {
+            abort_unless((int) $label->branch_id === (int) BranchContext::requireId(), 403);
+        }
+
+        $units = FridgeUnitBarcode::query()
+            ->with('product:id,name')
+            ->where('fridge_pending_label_id', $label->id)
+            ->orderBy('id')
+            ->get();
+
+        if ($units->isEmpty()) {
+            return redirect()->route('admin.fridge.pull')
+                ->with('error', 'لا توجد أكواد وحدات لهذا السحب (قد يكون المنتج مستثنى من الباركود).');
+        }
+
+        return Inertia::render('Admin/RawMaterials/PrintFridgeUnitLabels', [
+            'labelId' => $label->id,
+            'labelCode' => $label->label_code,
+            'units' => $units->map(fn (FridgeUnitBarcode $u) => [
+                'id' => $u->id,
+                'unit_code' => $u->unit_code,
+                'product_name' => $u->product?->name ?? '—',
+                'size' => $u->size,
+                'coded_at' => $u->coded_at?->format('Y-m-d') ?? $u->created_at?->format('Y-m-d'),
+                'printed_at' => $u->printed_at?->format('Y-m-d H:i'),
+            ])->values()->all(),
+        ]);
+    }
+
+    public function markUnitLabelsPrinted(Request $request, FridgePendingLabel $label): RedirectResponse|JsonResponse
+    {
+        $user = auth()->user();
+        if (! $user || ! $user->canAny(['inventory.fridge_pull', 'inventory.fridge_manage', 'inventory.manage'])) {
+            abort(403);
+        }
+
+        abort_unless((int) $label->tenant_id === (int) $user->tenant_id, 403);
+
+        $ids = FridgeUnitBarcode::query()
+            ->where('fridge_pending_label_id', $label->id)
+            ->pluck('id');
+
+        $this->unitBarcodeService->markPrinted($ids);
+
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json(['success' => true]);
+        }
+
+        return back()->with('success', 'تم تسجيل طباعة أكواد الوحدات.');
     }
 
     public function fridgePullStore(Request $request, PendingLabelReceiveService $receive): RedirectResponse

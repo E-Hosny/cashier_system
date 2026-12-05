@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\BranchFridgeStock;
+use App\Models\FridgeUnitBarcode;
 use App\Models\BranchRawMaterialStock;
 use App\Models\Order;
 use App\Models\StockMovement;
@@ -83,6 +84,18 @@ class OrderRefundService
                     (float) $item->quantity,
                     $tenantId
                 );
+
+                if ($item->fridge_unit_barcode_id) {
+                    FridgeUnitBarcode::query()
+                        ->whereKey($item->fridge_unit_barcode_id)
+                        ->where('status', FridgeUnitBarcode::STATUS_SOLD)
+                        ->update([
+                            'status' => FridgeUnitBarcode::STATUS_IN_STOCK,
+                            'order_id' => null,
+                            'order_item_id' => null,
+                            'sold_at' => null,
+                        ]);
+                }
             }
 
             if ($refundMovements !== []) {

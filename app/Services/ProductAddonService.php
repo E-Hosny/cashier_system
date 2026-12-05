@@ -222,9 +222,15 @@ class ProductAddonService
             'price' => (float) ($item['price'] ?? 0),
             'size' => $item['size'] ?? null,
             'from_fridge' => ! empty($item['from_fridge']),
+            'fridge_unit_barcode_id' => ! empty($item['fridge_unit_barcode_id'])
+                ? (int) $item['fridge_unit_barcode_id']
+                : null,
             'offer_id' => $item['offer_id'] ?? null,
             'offer_bundle_key' => $item['offer_bundle_key'] ?? null,
             'original_unit_price' => $item['original_unit_price'] ?? null,
+            'is_required_addon' => ! empty($item['is_required_addon']),
+            'required_addon_bundle_key' => $item['required_addon_bundle_key'] ?? null,
+            'required_addon_group_id' => $item['required_addon_group_id'] ?? null,
         ];
     }
 

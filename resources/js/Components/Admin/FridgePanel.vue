@@ -11,6 +11,7 @@ const props = defineProps({
     canManage: { type: Boolean, default: false },
     canDirectAssign: { type: Boolean, default: false },
     hubBranches: { type: Array, default: () => [] },
+    fridgeBarcodeSaleEnabled: { type: Boolean, default: false },
     viewScope: { type: String, default: 'central' },
 });
 
@@ -406,6 +407,15 @@ function toggleClosingCountExclusion(cfg) {
     router.post(route('admin.fridge.configs.closing-count-exclusion', cfg.id), {}, { preserveScroll: true });
 }
 
+function toggleBarcodeSaleExclusion(cfg) {
+    const next = !cfg.exclude_from_barcode_sale;
+    const msg = next
+        ? 'استثناء هذا المنتج من البيع بالباركود؟ سيُضاف يدوياً من الكاشير بدون مسح.'
+        : 'إلزام هذا المنتج بمسح باركود الوحدة عند البيع؟';
+    if (!confirm(msg)) return;
+    router.post(route('admin.fridge.configs.barcode-sale-exclusion', cfg.id), {}, { preserveScroll: true });
+}
+
 function openPrint(cfg) {
     printModal.value = {
         open: true,
@@ -639,6 +649,18 @@ function goToBranchScope(branchId) {
                             >
                                 مستثنى من الجرد
                             </span>
+                            <span
+                                v-if="fridgeBarcodeSaleEnabled && cfg.exclude_from_barcode_sale"
+                                class="mr-2 text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold"
+                            >
+                                بدون باركود بيع
+                            </span>
+                            <span
+                                v-else-if="fridgeBarcodeSaleEnabled"
+                                class="mr-2 text-[10px] px-2 py-0.5 rounded-full bg-cyan-100 text-cyan-800 font-bold"
+                            >
+                                بيع بالباركود
+                            </span>
                         </div>
                         <div class="text-sm text-gray-600 mt-1">المقاس: {{ translateSize(cfg.size) }}</div>
                     </div>
@@ -694,6 +716,15 @@ function goToBranchScope(branchId) {
                     >
                         {{ cfg.exclude_from_closing_count ? 'مُستثنى من الجرد' : 'استثناء من الجرد' }}
                     </button>
+                    <button
+                        v-if="fridgeBarcodeSaleEnabled && canToggleClosingExclusion"
+                        type="button"
+                        class="text-xs font-bold py-1 px-3 rounded-lg text-white"
+                        :class="cfg.exclude_from_barcode_sale ? 'bg-slate-600 hover:bg-slate-700' : 'bg-emerald-600 hover:bg-emerald-700'"
+                        @click="toggleBarcodeSaleExclusion(cfg)"
+                    >
+                        {{ cfg.exclude_from_barcode_sale ? 'بدون باركود بيع' : 'استثناء من الباركود' }}
+                    </button>
                     <button type="button" class="btn-amber text-xs" @click="archiveConfig(cfg.id)">أرشفة</button>
                 </div>
 
@@ -747,6 +778,18 @@ function goToBranchScope(branchId) {
                                 class="mr-2 text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold"
                             >
                                 مستثنى من جرد التقفيلة
+                            </span>
+                            <span
+                                v-if="fridgeBarcodeSaleEnabled && cfg.exclude_from_barcode_sale"
+                                class="mr-2 text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold"
+                            >
+                                بدون باركود بيع
+                            </span>
+                            <span
+                                v-else-if="fridgeBarcodeSaleEnabled"
+                                class="mr-2 text-[10px] px-2 py-0.5 rounded-full bg-cyan-100 text-cyan-800 font-bold"
+                            >
+                                بيع بالباركود
                             </span>
                         </td>
                         <td class="p-3">{{ translateSize(cfg.size) }}</td>
@@ -804,6 +847,15 @@ function goToBranchScope(branchId) {
                                 @click="toggleClosingCountExclusion(cfg)"
                             >
                                 {{ cfg.exclude_from_closing_count ? 'مُستثنى من الجرد' : 'استثناء من الجرد' }}
+                            </button>
+                            <button
+                                v-if="fridgeBarcodeSaleEnabled && canToggleClosingExclusion"
+                                type="button"
+                                class="text-xs font-bold py-1 px-3 rounded-lg text-white"
+                                :class="cfg.exclude_from_barcode_sale ? 'bg-slate-600 hover:bg-slate-700' : 'bg-emerald-600 hover:bg-emerald-700'"
+                                @click="toggleBarcodeSaleExclusion(cfg)"
+                            >
+                                {{ cfg.exclude_from_barcode_sale ? 'بدون باركود بيع' : 'استثناء من الباركود' }}
                             </button>
                             <button type="button" class="btn-amber text-xs" @click="archiveConfig(cfg.id)">أرشفة</button>
                             </div>

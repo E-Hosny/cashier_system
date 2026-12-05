@@ -43,6 +43,7 @@
       :can-manage="canManageFridge"
       :can-direct-assign="canDirectAssign"
       :hub-branches="hubBranches"
+      :fridge-barcode-sale-enabled="fridgeBarcodeSaleEnabled"
       :view-scope="viewScopeSelect"
     />
 
@@ -776,6 +777,10 @@ export default {
     fridge: {
       type: Object,
       default: () => ({ configs: [], finishedProducts: [], stocks: [] }),
+    },
+    fridgeBarcodeSaleEnabled: {
+      type: Boolean,
+      default: false,
     },
   },
   computed: {

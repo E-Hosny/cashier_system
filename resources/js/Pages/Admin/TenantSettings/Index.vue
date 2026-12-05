@@ -16,6 +16,7 @@ const props = defineProps({
         }),
     },
     salesReportShowRefunds: { type: Boolean, default: false },
+    fridgeBarcodeSaleEnabled: { type: Boolean, default: false },
     categories: { type: Array, default: () => [] },
     branches: { type: Array, default: () => [] },
 });
@@ -46,6 +47,10 @@ const salesReportRefundsForm = useForm({
     enabled: !!props.salesReportShowRefunds,
 });
 
+const fridgeBarcodeSaleForm = useForm({
+    enabled: !!props.fridgeBarcodeSaleEnabled,
+});
+
 watch(() => props.fixedSalaryWithdrawLimit, (value) => {
     if (!value || salaryLimitForm.processing) {
         return;
@@ -62,6 +67,13 @@ watch(() => props.salesReportShowRefunds, (value) => {
     salesReportRefundsForm.enabled = !!value;
 });
 
+watch(() => props.fridgeBarcodeSaleEnabled, (value) => {
+    if (fridgeBarcodeSaleForm.processing) {
+        return;
+    }
+    fridgeBarcodeSaleForm.enabled = !!value;
+});
+
 function submitSalaryWithdrawLimit() {
     salaryLimitForm.put(route('admin.tenant-settings.fixed-salary-withdraw-limit.update'), {
         preserveScroll: true,
@@ -70,6 +82,12 @@ function submitSalaryWithdrawLimit() {
 
 function submitSalesReportShowRefunds() {
     salesReportRefundsForm.put(route('admin.tenant-settings.sales-report-show-refunds.update'), {
+        preserveScroll: true,
+    });
+}
+
+function submitFridgeBarcodeSale() {
+    fridgeBarcodeSaleForm.put(route('admin.tenant-settings.fridge-barcode-sale.update'), {
         preserveScroll: true,
     });
 }
@@ -265,6 +283,38 @@ function saveBranchPrinters(branch) {
                                 </button>
                             </div>
                         </div>
+                    </div>
+                </div>
+
+                <!-- باركود بيع منتجات التلاجة -->
+                <div class="bg-white shadow-xl sm:rounded-lg p-6 space-y-4">
+                    <div>
+                        <h3 class="text-lg font-bold text-gray-900">تفعيل الباركود لمنتجات التلاجة</h3>
+                        <p class="text-sm text-gray-600 mt-1">
+                            عند التفعيل تُباع منتجات التلاجة عبر مسح باركود الوحدة في الكاشير،
+                            وتُنشأ أكواد الوحدات تلقائياً عند سحب/تحويل كود التلاجة للفرع.
+                            يمكن استثناء منتجات معيّنة من جدول التلاجة.
+                        </p>
+                    </div>
+
+                    <label class="flex items-center gap-3 text-sm text-gray-800">
+                        <input v-model="fridgeBarcodeSaleForm.enabled" type="checkbox" class="rounded border-gray-300" />
+                        تفعيل البيع بالباركود لمنتجات التلاجة
+                    </label>
+
+                    <div v-if="fridgeBarcodeSaleForm.errors.enabled" class="text-sm text-red-600">
+                        {{ fridgeBarcodeSaleForm.errors.enabled }}
+                    </div>
+
+                    <div class="flex justify-end">
+                        <button
+                            type="button"
+                            class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-medium disabled:opacity-50"
+                            :disabled="fridgeBarcodeSaleForm.processing"
+                            @click="submitFridgeBarcodeSale"
+                        >
+                            {{ fridgeBarcodeSaleForm.processing ? 'جاري الحفظ...' : 'حفظ إعداد الباركود' }}
+                        </button>
                     </div>
                 </div>
 

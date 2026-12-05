@@ -19,6 +19,7 @@ class OrderItem extends Model
         'price',
         'size',
         'from_fridge',
+        'fridge_unit_barcode_id',
         'offer_id',
         'offer_bundle_key',
         'original_unit_price',
@@ -43,6 +44,11 @@ class OrderItem extends Model
     public function offer()
     {
         return $this->belongsTo(Offer::class);
+    }
+
+    public function fridgeUnitBarcode()
+    {
+        return $this->belongsTo(FridgeUnitBarcode::class, 'fridge_unit_barcode_id');
     }
 }
 

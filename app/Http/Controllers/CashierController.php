@@ -6,12 +6,14 @@ use App\Models\BranchFridgeStock;
 use App\Models\BranchRawMaterialStock;
 use App\Models\Category;
 use App\Models\FridgeProductConfig;
+use App\Models\FridgeUnitBarcode;
 use App\Models\Offer;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\Branch;
 use App\Models\Tenant;
+use App\Services\FridgeUnitBarcodeService;
 use App\Support\BranchContext;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Dompdf\Options;
@@ -36,6 +38,7 @@ class CashierController extends Controller
 {
     public function __construct(
         private FridgeInventoryService $fridgeService,
+        private FridgeUnitBarcodeService $unitBarcodeService,
         private OrderRefundService $orderRefundService,
         private OfferMatchingService $offerMatchingService,
         private ProductAddonService $productAddonService,
@@ -65,6 +68,9 @@ class CashierController extends Controller
 
     $fridgeProducts = [];
     $fridgeSectionEnabled = false;
+    $tenant = Auth::user()?->tenant;
+    $fridgeBarcodeSaleEnabled = (bool) ($tenant?->fridge_barcode_sale_enabled);
+
     if (BranchContext::hasBranch()) {
         $branchId = BranchContext::requireId();
         $configs = FridgeProductConfig::query()
@@ -104,6 +110,7 @@ class CashierController extends Controller
                 'price' => $price,
                 'fridge_quantity' => $quantity,
                 'image' => $product->image,
+                'require_unit_barcode' => $this->unitBarcodeService->configRequiresUnitBarcode($config, $tenant),
             ];
         }
     }
@@ -113,6 +120,7 @@ class CashierController extends Controller
         'categories' => $categories,
         'fridgeProducts' => $fridgeProducts,
         'fridgeSectionEnabled' => $fridgeSectionEnabled,
+        'fridgeBarcodeSaleEnabled' => $fridgeBarcodeSaleEnabled,
         'offers' => Offer::query()
             ->active()
             ->orderByDesc('priority')
@@ -121,6 +129,72 @@ class CashierController extends Controller
             ->values(),
     ]);
 }
+
+    public function scanFridgeUnit(Request $request)
+    {
+        abort_unless(Auth::user()?->can('cashier.use'), 403);
+        abort_unless(BranchContext::hasBranch(), 422);
+
+        $tenant = Auth::user()?->tenant;
+        if (! $tenant?->fridge_barcode_sale_enabled) {
+            return response()->json(['message' => 'بيع التلاجة بالباركود غير مفعّل.'], 422);
+        }
+
+        $data = $request->validate([
+            'unit_code' => 'required|string|max:64',
+        ]);
+
+        $code = strtoupper(trim($data['unit_code']));
+        $branchId = BranchContext::requireId();
+
+        $unit = FridgeUnitBarcode::query()
+            ->with('product:id,name,category_id,size_variants,image')
+            ->where('unit_code', $code)
+            ->where('tenant_id', $tenant->id)
+            ->first();
+
+        if (! $unit) {
+            return response()->json(['message' => 'كود الوحدة غير معروف.'], 422);
+        }
+
+        if ((int) $unit->branch_id !== (int) $branchId) {
+            return response()->json(['message' => 'هذا الكود لا يخص فرع الكاشير الحالي.'], 422);
+        }
+
+        if ($unit->status !== FridgeUnitBarcode::STATUS_IN_STOCK) {
+            return response()->json(['message' => 'هذا الكود تم بيعه مسبقاً أو غير متاح.'], 422);
+        }
+
+        $product = $unit->product;
+        if (! $product) {
+            return response()->json(['message' => 'المنتج المرتبط بالكود غير موجود.'], 422);
+        }
+
+        $variants = collect($product->size_variants ?? []);
+        $price = 0;
+        if ($unit->size !== '' && $variants->isNotEmpty()) {
+            $variant = $variants->firstWhere('size', $unit->size);
+            $price = (float) ($variant['price'] ?? 0);
+        } elseif ($variants->isNotEmpty()) {
+            $price = (float) ($variants->first()['price'] ?? 0);
+        }
+
+        return response()->json([
+            'success' => true,
+            'unit' => [
+                'fridge_unit_barcode_id' => $unit->id,
+                'unit_code' => $unit->unit_code,
+                'coded_at' => $unit->coded_at?->format('Y-m-d'),
+                'product_id' => $unit->product_id,
+                'category_id' => $product->category_id,
+                'name' => $product->name,
+                'size' => $unit->size !== '' ? $unit->size : null,
+                'price' => $price,
+                'from_fridge' => true,
+                'require_unit_barcode' => true,
+            ],
+        ]);
+    }
 
 
     public function store(Request $request)
@@ -137,6 +211,7 @@ class CashierController extends Controller
             'items.*.product_name' => 'required|string',
             'items.*.size' => 'nullable|string',
             'items.*.from_fridge' => 'sometimes|boolean',
+            'items.*.fridge_unit_barcode_id' => 'nullable|integer|exists:fridge_unit_barcodes,id',
             'items.*.offer_id' => 'nullable|integer|exists:offers,id',
             'items.*.is_required_addon' => 'sometimes|boolean',
             'items.*.required_addon_bundle_key' => 'nullable|string|max:64',
@@ -269,9 +344,83 @@ class CashierController extends Controller
                 $order = Order::create($orderData);
 
                 $tenantId = $order->tenant_id ?? Auth::user()->tenant_id;
-                $orderItems = [];
+                $tenant = Tenant::query()->find($tenantId);
+                $branchId = (int) ($order->branch_id ?? BranchContext::requireId());
+
+                $fridgeConfigs = FridgeProductConfig::query()
+                    ->with('ingredientRules')
+                    ->where('is_active', true)
+                    ->get()
+                    ->keyBy(fn ($c) => $c->product_id.'|'.($c->size ?? ''));
+
+                $unitIds = collect($data['items'])
+                    ->pluck('fridge_unit_barcode_id')
+                    ->filter()
+                    ->map(fn ($id) => (int) $id)
+                    ->unique()
+                    ->values();
+
+                $unitsById = $unitIds->isEmpty()
+                    ? collect()
+                    : FridgeUnitBarcode::query()
+                        ->whereIn('id', $unitIds)
+                        ->lockForUpdate()
+                        ->get()
+                        ->keyBy('id');
+
+                if ($unitIds->count() !== $unitsById->count()) {
+                    throw ValidationException::withMessages([
+                        'items' => 'أحد أكواد وحدات التلاجة غير صالح.',
+                    ]);
+                }
+
+                if ($unitIds->count() !== $unitIds->unique()->count()) {
+                    throw ValidationException::withMessages([
+                        'items' => 'لا يمكن بيع نفس كود الوحدة أكثر من مرة في نفس الفاتورة.',
+                    ]);
+                }
+
                 foreach ($data['items'] as $item) {
-                    $orderItems[] = [
+                    $fromFridge = ! empty($item['from_fridge']);
+                    $sizeKey = (string) ($item['size'] ?? '');
+                    $configKey = ((int) $item['product_id']).'|'.$sizeKey;
+                    $fridgeConfig = $fromFridge ? $fridgeConfigs->get($configKey) : null;
+                    $requiresUnit = $fromFridge && $fridgeConfig
+                        && $this->unitBarcodeService->configRequiresUnitBarcode($fridgeConfig, $tenant);
+                    $unitId = $item['fridge_unit_barcode_id'] ?? null;
+
+                    if ($requiresUnit) {
+                        if (! $unitId) {
+                            throw ValidationException::withMessages([
+                                'items' => 'منتج التلاجة «'.($item['product_name'] ?? '').'» يتطلب مسح باركود الوحدة.',
+                            ]);
+                        }
+                        if ((int) ($item['quantity'] ?? 0) !== 1) {
+                            throw ValidationException::withMessages([
+                                'items' => 'بيع الوحدة بالباركود يكون بكمية 1 لكل مسح.',
+                            ]);
+                        }
+                        $unit = $unitsById->get((int) $unitId);
+                        if (! $unit
+                            || $unit->status !== FridgeUnitBarcode::STATUS_IN_STOCK
+                            || (int) $unit->branch_id !== $branchId
+                            || (int) $unit->product_id !== (int) $item['product_id']
+                            || (string) ($unit->size ?? '') !== $sizeKey
+                        ) {
+                            throw ValidationException::withMessages([
+                                'items' => 'كود وحدة غير صالح للمنتج «'.($item['product_name'] ?? '').'».',
+                            ]);
+                        }
+                    } elseif ($unitId) {
+                        throw ValidationException::withMessages([
+                            'items' => 'تم إرسال كود وحدة لمنتج لا يتطلب باركود.',
+                        ]);
+                    }
+                }
+
+                $createdItems = [];
+                foreach ($data['items'] as $item) {
+                    $createdItems[] = OrderItem::create([
                         'order_id' => $order->id,
                         'product_id' => $item['product_id'],
                         'product_name' => $item['product_name'],
@@ -279,15 +428,13 @@ class CashierController extends Controller
                         'price' => $item['price'],
                         'size' => $item['size'],
                         'from_fridge' => ! empty($item['from_fridge']),
+                        'fridge_unit_barcode_id' => $item['fridge_unit_barcode_id'] ?? null,
                         'offer_id' => $item['offer_id'] ?? null,
                         'offer_bundle_key' => $item['offer_bundle_key'] ?? null,
                         'original_unit_price' => $item['original_unit_price'] ?? null,
                         'tenant_id' => $tenantId,
-                        'created_at' => now(),
-                        'updated_at' => now(),
-                    ];
+                    ]);
                 }
-                OrderItem::insert($orderItems);
 
                 $stockUpdates = [];
                 $stockMovements = [];
@@ -308,15 +455,7 @@ class CashierController extends Controller
                         ->groupBy('finished_product_id');
                 }
 
-                $fridgeConfigs = FridgeProductConfig::query()
-                    ->with('ingredientRules')
-                    ->where('is_active', true)
-                    ->get()
-                    ->keyBy(fn ($c) => $c->product_id.'|'.($c->size ?? ''));
-
-                $branchId = (int) ($order->branch_id ?? BranchContext::requireId());
-
-                foreach ($data['items'] as $item) {
+                foreach ($data['items'] as $index => $item) {
                     $product = $products->get($item['product_id']);
                     if (! $product) {
                         continue;
@@ -326,6 +465,19 @@ class CashierController extends Controller
                     $sizeKey = (string) ($item['size'] ?? '');
                     $configKey = $product->id.'|'.$sizeKey;
                     $fridgeConfig = $fromFridge ? $fridgeConfigs->get($configKey) : null;
+                    $orderItem = $createdItems[$index] ?? null;
+
+                    if (! empty($item['fridge_unit_barcode_id']) && $orderItem) {
+                        $unit = $unitsById->get((int) $item['fridge_unit_barcode_id']);
+                        if ($unit) {
+                            $unit->update([
+                                'status' => FridgeUnitBarcode::STATUS_SOLD,
+                                'order_id' => $order->id,
+                                'order_item_id' => $orderItem->id,
+                                'sold_at' => now(),
+                            ]);
+                        }
+                    }
 
                     if ($fromFridge && $fridgeConfig) {
                         $qty = (float) $item['quantity'];
@@ -424,6 +576,11 @@ class CashierController extends Controller
                 'message' => 'تم إنشاء الطلب بنجاح!',
                 'order_id' => $order->id,
             ]);
+        } catch (ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first() ?: 'تعذر إتمام البيع.',
+            ], 422);
         } catch (QueryException $e) {
             // سباق نادر وصل لـ unique constraint
             if ($this->isClientRequestIdUniqueViolation($e)) {
