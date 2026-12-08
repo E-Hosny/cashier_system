@@ -78,10 +78,13 @@ function lookupUnitPrice(offer, unit) {
     return round2(parseFloat(productRow.unit_price) || 0);
   }
 
-  if (offer.category_id && idsEqual(unit.category_id, offer.category_id)) {
-    const categoryRow = unitPrices.find(
-      (r) => !r.product_id && normalizeSizeKey(r.size) === size
-    );
+  if (unit.category_id) {
+    const categoryRow = unitPrices.find((r) => {
+      if (r.product_id) return false;
+      const rowCategoryId = r.category_id || offer.category_id;
+      if (!idsEqual(rowCategoryId, unit.category_id)) return false;
+      return normalizeSizeKey(r.size) === size;
+    });
     if (categoryRow) {
       return round2(parseFloat(categoryRow.unit_price) || 0);
     }
@@ -290,9 +293,15 @@ export function describeOfferRules(offer) {
   if ((offer.kind || 'bundle') === 'unit_price') {
     const minQty = offer.min_quantity || 2;
     const productCount = new Set((offer.unit_prices || []).map((r) => r.product_id).filter(Boolean)).size;
+    const categoryCount = new Set(
+      (offer.unit_prices || [])
+        .filter((r) => !r.product_id)
+        .map((r) => r.category_id || offer.category_id)
+        .filter(Boolean)
+    ).size;
     const parts = [];
     if (productCount > 0) parts.push(`${productCount} منتج`);
-    if (offer.category_id) parts.push('فئة');
+    if (categoryCount > 0) parts.push(`${categoryCount} فئة`);
     const scope = parts.length ? parts.join(' + ') : 'نطاق محدد';
     return `سعر مخفّض (${scope}) من ${minQty} قطع فأكثر`;
   }

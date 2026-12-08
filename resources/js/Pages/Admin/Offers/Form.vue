@@ -256,24 +256,53 @@
 
               <section class="space-y-4 rounded-xl border border-gray-200 p-4">
                 <h4 class="font-semibold text-gray-900">أي منتج من فئة</h4>
-                <div>
-                  <label class="mb-1 block text-sm font-medium text-gray-700">الفئة</label>
-                  <select v-model="form.category_id" class="w-full rounded-lg border px-3 py-2" @change="rebuildCategoryUnitPrices">
-                    <option :value="null">— بدون فئة (اختياري) —</option>
-                    <option v-for="cat in categories" :key="cat.id" :value="cat.id">{{ cat.name }}</option>
-                  </select>
+                <p class="text-xs text-gray-500">
+                  يمكن إضافة أكثر من فئة. أي منتج من الفئات المحددة يدخل ضمن الحد الأدنى.
+                  إذا كان المنتج محدداً أيضاً أعلاه، يُستخدم سعر المنتج المحدد له.
+                </p>
+                <div class="flex flex-wrap items-end gap-2">
+                  <div class="min-w-0 flex-1">
+                    <label class="mb-1 block text-sm font-medium text-gray-700">إضافة فئة</label>
+                    <select v-model="categoryToAdd" class="w-full rounded-lg border px-3 py-2">
+                      <option :value="null">— اختر فئة —</option>
+                      <option
+                        v-for="cat in availableCategoriesToAdd"
+                        :key="cat.id"
+                        :value="cat.id"
+                      >
+                        {{ cat.name }}
+                      </option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    class="rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+                    :disabled="!categoryToAdd"
+                    @click="addUnitPriceCategory"
+                  >
+                    إضافة
+                  </button>
                 </div>
 
-                <div v-if="form.category_id" class="rounded-xl border border-gray-200 bg-gray-50 p-4">
-                  <p class="mb-3 text-xs text-gray-500">
-                    حدد سعر العرض لكل حجم في هذه الفئة. أي منتج من الفئة بهذا الحجم يدخل ضمن الحد الأدنى.
-                    إذا كان المنتج محدداً أيضاً أعلاه، يُستخدم سعر المنتج المحدد له.
-                  </p>
-                  <div v-if="categoryUnitPriceRows.length === 0" class="text-sm text-gray-500">لا توجد أحجام لهذه الفئة — سيُستخدم سعر واحد.</div>
+                <div v-if="selectedCategoryIds.length === 0" class="rounded-lg border border-dashed py-5 text-center text-sm text-gray-500">
+                  اختياري — أضف فئة أو أكثر وحدد سعر العرض لكل حجم.
+                </div>
+
+                <div
+                  v-for="categoryId in selectedCategoryIds"
+                  :key="`cat-${categoryId}`"
+                  class="rounded-xl border border-gray-200 bg-gray-50 p-4"
+                >
+                  <div class="mb-3 flex items-center justify-between gap-2">
+                    <h5 class="font-semibold text-gray-900">{{ categoryName(categoryId) }}</h5>
+                    <button type="button" class="text-sm text-red-600" @click="removeUnitPriceCategory(categoryId)">إزالة</button>
+                  </div>
+                  <p class="mb-2 text-xs text-gray-500">حدد سعر العرض لكل حجم في هذه الفئة.</p>
+                  <div v-if="!unitPriceRowsForCategory(categoryId).length" class="text-sm text-gray-500">لا توجد أحجام — سيُستخدم سعر واحد.</div>
                   <div class="space-y-2">
                     <div
-                      v-for="(row, idx) in categoryUnitPriceRows"
-                      :key="`cat-${row.size || 'none'}-${idx}`"
+                      v-for="row in unitPriceRowsForCategory(categoryId)"
+                      :key="`cat-${categoryId}-${row.size || 'none'}`"
                       class="flex flex-wrap items-center gap-3 rounded-lg border bg-white px-3 py-2"
                     >
                       <span class="w-28 text-sm font-medium text-gray-700">
@@ -332,8 +361,9 @@ export default {
       submitting: false,
       form,
       productToAdd: null,
+      categoryToAdd: null,
       productUnitPriceMap: this.buildProductUnitPriceMap(form),
-      categoryUnitPriceRows: this.buildCategoryUnitPriceRows(form),
+      categoryUnitPriceMap: this.buildCategoryUnitPriceMap(form),
     };
   },
   computed: {
@@ -343,12 +373,22 @@ export default {
     productsById() {
       return Object.fromEntries((this.products || []).map((p) => [p.id, p]));
     },
+    categoriesById() {
+      return Object.fromEntries((this.categories || []).map((c) => [c.id, c]));
+    },
     selectedProductIds() {
       return Object.keys(this.productUnitPriceMap).map((id) => Number(id));
+    },
+    selectedCategoryIds() {
+      return Object.keys(this.categoryUnitPriceMap).map((id) => Number(id));
     },
     availableProductsToAdd() {
       const selected = new Set(this.selectedProductIds);
       return (this.products || []).filter((p) => !selected.has(p.id));
+    },
+    availableCategoriesToAdd() {
+      const selected = new Set(this.selectedCategoryIds);
+      return (this.categories || []).filter((c) => !selected.has(c.id));
     },
   },
   methods: {
@@ -364,7 +404,7 @@ export default {
           kind: this.offer.kind || 'bundle',
           offer_price: this.offer.offer_price ?? 0,
           min_quantity: this.offer.min_quantity || 2,
-          category_id: this.offer.category_id || null,
+          category_id: null,
           is_active: this.offer.is_active,
           priority: this.offer.priority ?? 0,
           starts_at: this.offer.starts_at || '',
@@ -416,27 +456,48 @@ export default {
       });
       return map;
     },
-    buildCategoryUnitPriceRows(form) {
-      if ((form.kind || 'bundle') !== 'unit_price' || !form.category_id) {
-        return [];
+    buildCategoryUnitPriceMap(form) {
+      const map = {};
+      if ((form.kind || 'bundle') !== 'unit_price') {
+        return map;
       }
+      const legacyCategoryId = this.offer?.category_id || null;
+      (form.unit_prices || []).forEach((row) => {
+        if (row.product_id) return;
+        const categoryId = Number(row.category_id || legacyCategoryId);
+        if (!categoryId) return;
+        if (!map[categoryId]) map[categoryId] = [];
+        map[categoryId].push({
+          product_id: null,
+          category_id: categoryId,
+          size: row.size || null,
+          unit_price: Number(row.unit_price) || 0,
+        });
+      });
+      // Ensure all required sizes exist for each loaded category.
+      Object.keys(map).forEach((id) => {
+        map[id] = this.buildRowsForCategory(Number(id), map[id]);
+      });
+      return map;
+    },
+    buildRowsForCategory(categoryId, existingRows = []) {
       const existing = Object.fromEntries(
-        (form.unit_prices || [])
-          .filter((r) => !r.product_id)
-          .map((r) => [r.size || '', Number(r.unit_price) || 0])
+        (existingRows || []).map((r) => [r.size || '', Number(r.unit_price) || 0])
       );
-      const sizes = this.categorySizes(form.category_id);
+      const sizes = this.categorySizes(categoryId);
       const rows = sizes.map((size) => ({
         product_id: null,
+        category_id: Number(categoryId),
         size,
         unit_price: existing[size] ?? 0,
       }));
-      const hasSizeless = (this.products || []).some(
-        (product) => Number(product.category_id) === Number(form.category_id)
-          && !(product.size_variants || []).some((v) => v?.size)
-      );
-      if (!sizes.length || hasSizeless) {
-        rows.push({ product_id: null, size: null, unit_price: existing[''] ?? 0 });
+      if (!sizes.length || this.categoryHasSizelessProducts(categoryId)) {
+        rows.push({
+          product_id: null,
+          category_id: Number(categoryId),
+          size: null,
+          unit_price: existing[''] ?? 0,
+        });
       }
       return rows;
     },
@@ -451,6 +512,9 @@ export default {
     },
     productName(productId) {
       return this.productsById[productId]?.name || this.productsById[Number(productId)]?.name || `#${productId}`;
+    },
+    categoryName(categoryId) {
+      return this.categoriesById[categoryId]?.name || this.categoriesById[Number(categoryId)]?.name || `#${categoryId}`;
     },
     productSizes(productId) {
       if (!productId) return [];
@@ -495,6 +559,9 @@ export default {
     unitPriceRowsForProduct(productId) {
       return this.productUnitPriceMap[productId] || this.productUnitPriceMap[Number(productId)] || [];
     },
+    unitPriceRowsForCategory(categoryId) {
+      return this.categoryUnitPriceMap[categoryId] || this.categoryUnitPriceMap[Number(categoryId)] || [];
+    },
     onKindChange() {
       if (this.form.kind === 'unit_price') {
         this.form.rules = [];
@@ -502,14 +569,18 @@ export default {
         this.form.min_quantity = this.form.min_quantity || 2;
         this.form.category_id = null;
         this.productUnitPriceMap = {};
-        this.categoryUnitPriceRows = [];
+        this.categoryUnitPriceMap = {};
+        this.productToAdd = null;
+        this.categoryToAdd = null;
       } else {
         this.form.min_quantity = 2;
         this.form.category_id = null;
         this.form.offer_price = this.form.offer_price ?? 0;
         this.form.rules = this.form.rules?.length ? this.form.rules : [this.emptyRule('fixed_products')];
         this.productUnitPriceMap = {};
-        this.categoryUnitPriceRows = [];
+        this.categoryUnitPriceMap = {};
+        this.productToAdd = null;
+        this.categoryToAdd = null;
       }
     },
     addUnitPriceProduct() {
@@ -534,32 +605,27 @@ export default {
       delete next[Number(productId)];
       this.productUnitPriceMap = next;
     },
+    addUnitPriceCategory() {
+      const categoryId = Number(this.categoryToAdd);
+      if (!categoryId || this.categoryUnitPriceMap[categoryId]) return;
+      this.categoryUnitPriceMap = {
+        ...this.categoryUnitPriceMap,
+        [categoryId]: this.buildRowsForCategory(categoryId),
+      };
+      this.categoryToAdd = null;
+    },
+    removeUnitPriceCategory(categoryId) {
+      const next = { ...this.categoryUnitPriceMap };
+      delete next[categoryId];
+      delete next[Number(categoryId)];
+      this.categoryUnitPriceMap = next;
+    },
     categoryHasSizelessProducts(categoryId) {
       if (!categoryId) return false;
       return (this.products || []).some(
         (product) => Number(product.category_id) === Number(categoryId)
           && !(product.size_variants || []).some((v) => v?.size)
       );
-    },
-    rebuildCategoryUnitPrices() {
-      const categoryId = this.form.category_id;
-      if (!categoryId) {
-        this.categoryUnitPriceRows = [];
-        return;
-      }
-      const existing = Object.fromEntries(
-        (this.categoryUnitPriceRows || []).map((r) => [r.size || '', Number(r.unit_price) || 0])
-      );
-      const sizes = this.categorySizes(categoryId);
-      const rows = sizes.map((size) => ({
-        product_id: null,
-        size,
-        unit_price: existing[size] ?? 0,
-      }));
-      if (!sizes.length || this.categoryHasSizelessProducts(categoryId)) {
-        rows.push({ product_id: null, size: null, unit_price: existing[''] ?? 0 });
-      }
-      this.categoryUnitPriceRows = rows;
     },
     onCategoryChange(rule) {
       const sizes = this.categorySizes(rule.category_id);
@@ -604,17 +670,19 @@ export default {
       const productRows = this.selectedProductIds.flatMap((productId) =>
         this.unitPriceRowsForProduct(productId).map((row) => ({
           product_id: Number(productId),
+          category_id: null,
           size: row.size || null,
           unit_price: Number(row.unit_price) || 0,
         }))
       );
-      const categoryRows = this.form.category_id
-        ? (this.categoryUnitPriceRows || []).map((row) => ({
-            product_id: null,
-            size: row.size || null,
-            unit_price: Number(row.unit_price) || 0,
-          }))
-        : [];
+      const categoryRows = this.selectedCategoryIds.flatMap((categoryId) =>
+        this.unitPriceRowsForCategory(categoryId).map((row) => ({
+          product_id: null,
+          category_id: Number(categoryId),
+          size: row.size || null,
+          unit_price: Number(row.unit_price) || 0,
+        }))
+      );
       return [...productRows, ...categoryRows];
     },
     validateUnitPriceForm() {
@@ -622,8 +690,8 @@ export default {
         alert('الحد الأدنى للكمية يجب أن يكون 2 أو أكثر');
         return false;
       }
-      if (!this.selectedProductIds.length && !this.form.category_id) {
-        alert('أضف منتجات محددة و/أو اختر فئة واحدة على الأقل');
+      if (!this.selectedProductIds.length && !this.selectedCategoryIds.length) {
+        alert('أضف منتجات محددة و/أو فئة واحدة على الأقل');
         return false;
       }
 
@@ -644,14 +712,15 @@ export default {
         }
       }
 
-      if (this.form.category_id) {
-        if (!this.categoryUnitPriceRows.length) {
-          alert('حدد أسعار العرض للفئة');
+      for (const categoryId of this.selectedCategoryIds) {
+        const rows = this.unitPriceRowsForCategory(categoryId);
+        if (!rows.length) {
+          alert(`حدد أسعار العرض للفئة «${this.categoryName(categoryId)}»`);
           return false;
         }
-        for (const row of this.categoryUnitPriceRows) {
+        for (const row of rows) {
           if (row.unit_price === null || row.unit_price === '' || Number(row.unit_price) < 0) {
-            alert('أكمل أسعار كل الأحجام في الفئة');
+            alert(`أكمل أسعار كل الأحجام في الفئة «${this.categoryName(categoryId)}»`);
             return false;
           }
         }
@@ -699,7 +768,6 @@ export default {
 
       if (this.form.kind === 'unit_price') {
         payload.min_quantity = this.form.min_quantity;
-        payload.category_id = this.form.category_id || null;
         payload.unit_prices = this.collectUnitPricesPayload();
         payload.rules = [];
         payload.offer_price = null;
@@ -707,7 +775,6 @@ export default {
         payload.offer_price = this.form.offer_price;
         payload.rules = this.form.rules;
         payload.min_quantity = null;
-        payload.category_id = null;
         payload.unit_prices = [];
       }
 

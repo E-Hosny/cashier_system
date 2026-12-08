@@ -108,6 +108,7 @@ class OfferController extends Controller
                 'unit_prices' => $offer->unitPrices->map(fn (OfferUnitPrice $row) => [
                     'product_id' => $row->product_id,
                     'product_name' => optional($row->product)->name,
+                    'category_id' => $row->category_id,
                     'size' => $row->size,
                     'unit_price' => (float) $row->unit_price,
                 ])->values()->all(),
@@ -275,27 +276,45 @@ class OfferController extends Controller
             'name' => 'required|string|max:255',
             'description' => 'nullable|string|max:2000',
             'min_quantity' => 'required|integer|min:2|max:50',
-            'category_id' => 'nullable|integer|exists:categories,id',
             'is_active' => 'boolean',
             'priority' => 'integer|min:0|max:999',
             'starts_at' => 'nullable|date',
             'ends_at' => 'nullable|date|after_or_equal:starts_at',
             'unit_prices' => 'required|array|min:1',
             'unit_prices.*.product_id' => 'nullable|integer|exists:products,id',
+            'unit_prices.*.category_id' => 'nullable|integer|exists:categories,id',
             'unit_prices.*.size' => 'nullable|string|max:64',
             'unit_prices.*.unit_price' => 'required|numeric|min:0',
         ]);
 
-        $unitPrices = collect($validated['unit_prices'])->map(fn ($row) => [
-            'product_id' => $row['product_id'] ?? null,
-            'size' => $this->normalizeSize($row['size'] ?? null),
-            'unit_price' => round((float) $row['unit_price'], 2),
-        ])->values();
+        $unitPrices = collect($validated['unit_prices'])->map(function ($row) {
+            $productId = $row['product_id'] ?? null;
+            $categoryId = $row['category_id'] ?? null;
 
-        $categoryId = $validated['category_id'] ?? null;
+            if (! empty($productId) && ! empty($categoryId)) {
+                throw ValidationException::withMessages([
+                    'unit_prices' => 'كل صف سعر إما لمنتج أو لفئة، وليس الاثنين معاً.',
+                ]);
+            }
+
+            return [
+                'product_id' => $productId ?: null,
+                'category_id' => empty($productId) ? ($categoryId ?: null) : null,
+                'size' => $this->normalizeSize($row['size'] ?? null),
+                'unit_price' => round((float) $row['unit_price'], 2),
+            ];
+        })->values();
+
         $productIds = $unitPrices->pluck('product_id')->filter()->unique()->values()->all();
+        $categoryIds = $unitPrices
+            ->filter(fn ($row) => empty($row['product_id']))
+            ->pluck('category_id')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
         $hasProductRows = $productIds !== [];
-        $hasCategoryRows = $unitPrices->contains(fn ($row) => empty($row['product_id']));
+        $hasCategoryRows = $categoryIds !== [];
 
         if (! $hasProductRows && ! $hasCategoryRows) {
             throw ValidationException::withMessages([
@@ -303,17 +322,20 @@ class OfferController extends Controller
             ]);
         }
 
-        if ($hasCategoryRows) {
-            if (empty($categoryId)) {
-                throw ValidationException::withMessages([
-                    'category_id' => 'يجب اختيار الفئة لعرض أسعار الفئة.',
-                ]);
-            }
-            $this->assertCategoryUnitPricesComplete((int) $categoryId, $unitPrices->all());
-        } elseif (! empty($categoryId)) {
+        $orphanCategoryRows = $unitPrices->contains(
+            fn ($row) => empty($row['product_id']) && empty($row['category_id'])
+        );
+        if ($orphanCategoryRows) {
             throw ValidationException::withMessages([
-                'category_id' => 'أزل الفئة أو أكمل أسعار أحجامها.',
+                'unit_prices' => 'أسعار الفئة يجب أن ترتبط بفئة محددة.',
             ]);
+        }
+
+        foreach ($categoryIds as $categoryId) {
+            $this->assertCategoryUnitPricesComplete(
+                (int) $categoryId,
+                $unitPrices->where('category_id', $categoryId)->whereNull('product_id')->values()->all()
+            );
         }
 
         if ($hasProductRows) {
@@ -327,7 +349,7 @@ class OfferController extends Controller
                 'kind' => Offer::KIND_UNIT_PRICE,
                 'offer_price' => null,
                 'min_quantity' => (int) $validated['min_quantity'],
-                'category_id' => $hasCategoryRows ? (int) $categoryId : null,
+                'category_id' => null,
                 'is_active' => $validated['is_active'] ?? true,
                 'priority' => $validated['priority'] ?? 0,
                 'starts_at' => $validated['starts_at'] ?? null,
@@ -465,7 +487,7 @@ class OfferController extends Controller
     }
 
     /**
-     * @param  list<array{product_id:?int,size:?string,unit_price:float}>  $unitPrices
+     * @param  list<array{product_id:?int,category_id:?int,size:?string,unit_price:float}>  $unitPrices
      */
     private function syncUnitPrices(Offer $offer, array $unitPrices): void
     {
@@ -473,6 +495,7 @@ class OfferController extends Controller
             OfferUnitPrice::create([
                 'offer_id' => $offer->id,
                 'product_id' => $row['product_id'] ?: null,
+                'category_id' => empty($row['product_id']) ? ($row['category_id'] ?: null) : null,
                 'size' => $this->normalizeSize($row['size'] ?? null),
                 'unit_price' => $row['unit_price'],
             ]);

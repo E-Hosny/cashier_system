@@ -344,9 +344,9 @@ class OfferMatchingService
     private function lookupUnitPrice(array $offer, array $unit): ?float
     {
         $unitPrices = $offer['unit_prices'] ?? [];
-        $categoryId = $offer['category_id'] ?? null;
         $size = $this->normalizeSizeKey($unit['size'] ?? null);
         $productId = (int) ($unit['product_id'] ?? 0);
+        $unitCategoryId = (int) ($unit['category_id'] ?? 0);
 
         // Product-specific prices take precedence over category prices.
         foreach ($unitPrices as $row) {
@@ -360,9 +360,13 @@ class OfferMatchingService
             return round((float) $row['unit_price'], 2);
         }
 
-        if (! empty($categoryId) && (int) ($unit['category_id'] ?? 0) === (int) $categoryId) {
+        if ($unitCategoryId > 0) {
             foreach ($unitPrices as $row) {
                 if (! empty($row['product_id'])) {
+                    continue;
+                }
+                $rowCategoryId = (int) ($row['category_id'] ?? $offer['category_id'] ?? 0);
+                if ($rowCategoryId !== $unitCategoryId) {
                     continue;
                 }
                 if ($this->normalizeSizeKey($row['size'] ?? null) !== $size) {
