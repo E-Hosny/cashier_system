@@ -29,6 +29,7 @@ class RawMaterialPendingLabel extends Model
         'consume_amount',
         'status',
         'received_at',
+        'received_by',
     ];
 
     protected function casts(): array
@@ -53,6 +54,11 @@ class RawMaterialPendingLabel extends Model
     public function branch(): BelongsTo
     {
         return $this->belongsTo(Branch::class);
+    }
+
+    public function receivedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'received_by');
     }
 
     public function items(): HasMany

@@ -53,6 +53,7 @@ class PermissionCatalog
                     ['name' => 'inventory.manage', 'label' => 'إدارة المواد الخام', 'scope' => 'central', 'description' => 'إضافة وتعديل وحذف المواد والتصنيفات'],
                     ['name' => 'inventory.branch_pull', 'label' => 'سحب للفرع', 'scope' => 'branch'],
                     ['name' => 'inventory.fridge_pull', 'label' => 'سحب الثلاجة', 'scope' => 'branch'],
+                    ['name' => 'inventory.direct_branch_transfer', 'label' => 'تحويل كود لفرع من المركز', 'scope' => 'central', 'description' => 'بعد إنشاء الكود يمكن تحويله مباشرة لمخزون أي فرع دون صفحة السحب'],
                     ['name' => 'inventory.counts', 'label' => 'جرد المخزون', 'scope' => 'central'],
                     ['name' => 'inventory.fridge_manage', 'label' => 'إدارة إعدادات الثلاجة', 'scope' => 'central'],
                 ],
@@ -198,6 +199,32 @@ class PermissionCatalog
                 ],
             ],
             [
+                'key' => 'fridge_barcode_sale',
+                'label' => 'التلاجة بالباركود',
+                'feature' => 'fridge_barcode_sale',
+                'permissions' => [
+                    [
+                        'name' => 'inventory.fridge_monitor',
+                        'label' => 'مراقبة أعمار منتجات التلاجة',
+                        'scope' => 'either',
+                        'description' => 'شاشة تمثيل التلاجة حسب تاريخ التكويد وتنبيهات البيع من الأحدث قبل الأقدم',
+                    ],
+                ],
+            ],
+            [
+                'key' => 'fridge_waste',
+                'label' => 'هالك أو هدر التلاجة',
+                'feature' => 'fridge_waste',
+                'permissions' => [
+                    [
+                        'name' => 'inventory.fridge_waste',
+                        'label' => 'هالك أو هدر التلاجة',
+                        'scope' => 'branch',
+                        'description' => 'عرض محتويات تلاجة الفرع بالتواريخ وتسجيل الهالك وخصمه من المخزون',
+                    ],
+                ],
+            ],
+            [
                 'key' => 'tenant_settings',
                 'label' => 'إعدادات البراند',
                 'feature' => null,
@@ -241,6 +268,7 @@ class PermissionCatalog
                 'products.cost_analysis',
                 'inventory.branch_pull',
                 'inventory.fridge_pull',
+                'inventory.direct_branch_transfer',
                 'cashier.use',
                 'cashier.shifts',
                 'cashier.invoices',
@@ -264,6 +292,8 @@ class PermissionCatalog
                 'closing_photos.browse',
                 'closing_photos.submit',
                 'closing_photos.shortages',
+                'inventory.fridge_monitor',
+                'inventory.fridge_waste',
             ],
             'cashier' => [
                 'products.view',

@@ -91,6 +91,21 @@ const showClosingShortagesNav = computed(() =>
         userRoles.value.includes('admin')
     )
 );
+const showFridgeMonitorNav = computed(() =>
+    !!tenantFeatures.value.fridge_barcode_sale && (
+        hasPermission('inventory.fridge_monitor') ||
+        isSuperAdmin.value ||
+        userRoles.value.includes('admin')
+    )
+);
+const showFridgeWasteNav = computed(() =>
+    !!tenantFeatures.value.fridge_waste &&
+    !hideBranchScopedNav.value && (
+        hasPermission('inventory.fridge_waste') ||
+        isSuperAdmin.value ||
+        userRoles.value.includes('admin')
+    )
+);
 const canUseCashier = computed(() =>
     hasPermission('cashier.use', 'use cashier') ||
     userRoles.value.includes('admin') ||
@@ -212,6 +227,22 @@ const navSections = computed(() => {
             href: route('admin.raw-materials.index'),
             active: route().current('admin.raw-materials.*') || route().current('admin.fridge.*'),
             icon: 'inventory',
+        });
+    }
+    if (showFridgeMonitorNav.value) {
+        catalog.push({
+            label: 'التلاجة',
+            href: route('admin.fridge-monitor.index'),
+            active: route().current('admin.fridge-monitor.*'),
+            icon: 'fridge',
+        });
+    }
+    if (showFridgeWasteNav.value) {
+        catalog.push({
+            label: 'هالك التلاجة',
+            href: route('admin.fridge-waste.index'),
+            active: route().current('admin.fridge-waste.*'),
+            icon: 'fridge',
         });
     }
     if (catalog.length) {
@@ -397,6 +428,7 @@ const closeSidebar = () => {
                                         <svg v-else-if="item.icon === 'product'" class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg>
                                         <svg v-else-if="item.icon === 'offer'" class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M4 4h6l10 10-6 6L4 10V4z" /></svg>
                                         <svg v-else-if="item.icon === 'inventory'" class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7h16M4 12h16M4 17h10" /></svg>
+                                        <svg v-else-if="item.icon === 'fridge'" class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 3h10a2 2 0 012 2v14a2 2 0 01-2 2H7a2 2 0 01-2-2V5a2 2 0 012-2zm0 8h12M15 6v2" /></svg>
                                         <svg v-else-if="item.icon === 'users'" class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a4 4 0 00-4-4h-1M9 20H4v-2a4 4 0 014-4h1m6-4a4 4 0 11-8 0 4 4 0 018 0zm6 0a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
                                         <svg v-else-if="item.icon === 'group'" class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
                                         <svg v-else-if="item.icon === 'camera'" class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8h4l2-3h6l2 3h4v11H3V8z" /><circle cx="12" cy="13" r="3.5" stroke-width="2" /></svg>

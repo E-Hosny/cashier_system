@@ -26,6 +26,7 @@ class FridgePendingLabel extends Model
         'status',
         'branch_id',
         'received_at',
+        'received_by',
     ];
 
     protected function casts(): array
@@ -56,9 +57,19 @@ class FridgePendingLabel extends Model
         return $this->belongsTo(Branch::class);
     }
 
+    public function receivedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'received_by');
+    }
+
     public function items(): HasMany
     {
         return $this->hasMany(FridgePendingLabelItem::class, 'fridge_pending_label_id');
+    }
+
+    public function unitBarcodes(): HasMany
+    {
+        return $this->hasMany(FridgeUnitBarcode::class, 'fridge_pending_label_id');
     }
 
     public function isCombined(): bool

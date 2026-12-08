@@ -36,6 +36,9 @@ class TenantSettingsController extends Controller
                 'full_unlock_day' => (int) ($tenant->fixed_salary_full_unlock_day ?? 29),
             ],
             'salesReportShowRefunds' => (bool) $tenant->sales_report_show_refunds,
+            'fridgeBarcodeSaleEnabled' => (bool) $tenant->fridge_barcode_sale_enabled,
+            'fridgeFifoCashierAlertEnabled' => (bool) $tenant->fridge_fifo_cashier_alert_enabled,
+            'fridgeWasteEnabled' => (bool) $tenant->fridge_waste_enabled,
             'categories' => $categories,
             'branches' => Branch::query()
                 ->where('tenant_id', $tenant->id)
@@ -88,6 +91,37 @@ class TenantSettingsController extends Controller
 
         return redirect()->route('admin.tenant-settings.index')
             ->with('success', 'تم حفظ إعداد عرض المرتجعات في تقرير المبيعات.');
+    }
+
+    public function updateFridgeBarcodeSale(Request $request): RedirectResponse
+    {
+        abort_unless(Auth::user()?->can('tenant.settings'), 403);
+
+        $data = $request->validate([
+            'enabled' => 'required|boolean',
+            'fifo_cashier_alert' => 'sometimes|boolean',
+            'fridge_waste' => 'sometimes|boolean',
+        ]);
+
+        $tenant = $this->currentTenant();
+        $enabled = (bool) $data['enabled'];
+        $tenant->update([
+            'fridge_barcode_sale_enabled' => $enabled,
+            'fridge_fifo_cashier_alert_enabled' => $enabled
+                ? (bool) ($data['fifo_cashier_alert'] ?? false)
+                : false,
+            'fridge_waste_enabled' => $enabled
+                ? (bool) ($data['fridge_waste'] ?? false)
+                : false,
+        ]);
+
+        return redirect()->route('admin.tenant-settings.index')
+            ->with(
+                'success',
+                $tenant->fridge_barcode_sale_enabled
+                    ? 'تم حفظ إعدادات باركود التلاجة.'
+                    : 'تم إيقاف بيع منتجات التلاجة بالباركود.'
+            );
     }
 
     public function updateBranchPrinters(Request $request, Branch $branch): RedirectResponse

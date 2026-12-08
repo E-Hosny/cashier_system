@@ -25,6 +25,7 @@ class FridgeProductConfig extends Model
         'deduct_on_sale',
         'is_active',
         'exclude_from_closing_count',
+        'exclude_from_barcode_sale',
     ];
 
     protected function casts(): array
@@ -32,6 +33,7 @@ class FridgeProductConfig extends Model
         return [
             'is_active' => 'boolean',
             'exclude_from_closing_count' => 'boolean',
+            'exclude_from_barcode_sale' => 'boolean',
         ];
     }
 

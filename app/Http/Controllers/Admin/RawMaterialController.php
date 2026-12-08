@@ -14,6 +14,7 @@ use App\Models\RawMaterialPendingLabelItem;
 use App\Models\FridgePendingLabel;
 use App\Models\StockMovement;
 use App\Services\InventoryCountService;
+use App\Services\PendingLabelReceiveService;
 use App\Support\BranchContext;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -125,6 +126,8 @@ class RawMaterialController extends Controller
 
         $fridgeBranchId = $viewScope !== 'central' ? (int) $viewScope : null;
 
+        $tenant = $request->user()?->tenant;
+
         return Inertia::render('Admin/RawMaterials/Index', [
             'rawMaterials' => $rawMaterials,
             'pendingLabelsForBundle' => $viewScope === 'central' ? $this->pendingLabelsForBundlePayload() : [],
@@ -132,6 +135,7 @@ class RawMaterialController extends Controller
             'hubBranches' => $hubBranches,
             'branchDetail' => $branchDetail,
             'fridge' => FridgeController::buildIndexPayload($fridgeBranchId),
+            'fridgeBarcodeSaleEnabled' => (bool) ($tenant?->fridge_barcode_sale_enabled),
             'filters' => [
                 'category_id' => $categoryId,
                 'view_scope' => $viewScope,
@@ -185,7 +189,7 @@ class RawMaterialController extends Controller
         })->values();
 
         $todayPulls = RawMaterialPendingLabel::query()
-            ->with(['product:id,name,unit', 'items.product:id,name,unit'])
+            ->with(['product:id,name,unit', 'items.product:id,name,unit', 'receivedBy:id,name'])
             ->where('branch_id', $branchId)
             ->where('status', RawMaterialPendingLabel::STATUS_RECEIVED)
             ->whereBetween('received_at', [$dayStart, $dayEnd])
@@ -422,7 +426,7 @@ class RawMaterialController extends Controller
         [$dayStart, $dayEnd] = Employee::businessDayBoundsForAnchor($selectedDate);
 
         $todayPulls = RawMaterialPendingLabel::query()
-            ->with(['product:id,name,unit', 'items.product:id,name,unit'])
+            ->with(['product:id,name,unit', 'items.product:id,name,unit', 'receivedBy:id,name'])
             ->where('branch_id', $branchId)
             ->where('status', RawMaterialPendingLabel::STATUS_RECEIVED)
             ->whereBetween('received_at', [$dayStart, $dayEnd])
@@ -439,7 +443,7 @@ class RawMaterialController extends Controller
         ]);
     }
 
-    public function branchPullStore(Request $request): RedirectResponse
+    public function branchPullStore(Request $request, PendingLabelReceiveService $receive): RedirectResponse
     {
         $this->requireAnyRole(['cashier', 'admin', 'super admin']);
 
@@ -460,70 +464,85 @@ class RawMaterialController extends Controller
             return back()->withErrors(['label_code' => 'الكود غير صالح أو تم سحبه مسبقاً.'])->withInput();
         }
 
-        $lines = $label->resolveLines();
-
-        if ($lines->isEmpty()) {
-            return back()->withErrors(['label_code' => 'الملصق فارغ.'])->withInput();
+        try {
+            $result = $receive->receiveRaw($label, $branchId, $request->user());
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return back()->withErrors($e->errors())->withInput();
         }
 
-        $warnings = [];
-        $lineCount = 0;
-
-        DB::transaction(function () use ($label, $lines, $branchId, &$warnings, &$lineCount) {
-            foreach ($lines as $line) {
-                $product = $line->product;
-                if (! $product || $product->type !== 'raw') {
-                    continue;
-                }
-
-                $amount = (float) $line->consume_amount;
-                $centralBefore = (float) $product->stock;
-                if ($centralBefore < $amount) {
-                    $warnings[] = $product->name;
-                }
-
-                $product->decrement('stock', $amount);
-
-                BranchRawMaterialStock::adjust($branchId, $product->id, $amount, $product->tenant_id);
-
-                StockMovement::create([
-                    'product_id' => $product->id,
-                    'branch_id' => $branchId,
-                    'quantity' => $amount,
-                    'type' => 'branch_pull',
-                    'tenant_id' => $product->tenant_id,
-                ]);
-
-                StockMovement::create([
-                    'product_id' => $product->id,
-                    'quantity' => -$amount,
-                    'type' => 'branch_pull_central',
-                    'tenant_id' => $product->tenant_id,
-                ]);
-
-                $lineCount++;
-            }
-
-            $label->update([
-                'status' => RawMaterialPendingLabel::STATUS_RECEIVED,
-                'branch_id' => $branchId,
-                'received_at' => now(),
-            ]);
-        });
-
-        if ($lineCount === 0) {
-            return back()->withErrors(['label_code' => 'المادة المرتبطة بهذا الكود غير صالحة.'])->withInput();
-        }
-
-        $message = $lineCount > 1
-            ? "تم سحب {$lineCount} مواد وإضافتها لمخزون الفرع."
+        $message = $result['line_count'] > 1
+            ? "تم سحب {$result['line_count']} مواد وإضافتها لمخزون الفرع."
             : 'تم سحب الكمية وإضافتها لمخزون الفرع.';
-        if ($warnings !== []) {
-            $message .= ' تنبيه: المخزون المركزي كان ناقصاً لـ: '.implode('، ', array_unique($warnings)).'.';
+        if ($result['warnings'] !== []) {
+            $message .= ' تنبيه: المخزون المركزي كان ناقصاً لـ: '.implode('، ', $result['warnings']).'.';
         }
 
         return redirect()->route('admin.raw-materials.branch-pull')
             ->with('success', $message);
+    }
+
+    /**
+     * تحويل كود معلّق مباشرة لمخزون فرع من المركز.
+     */
+    public function assignLabelToBranch(Request $request, PendingLabelReceiveService $receive): JsonResponse|RedirectResponse
+    {
+        abort_unless($request->user()?->can('inventory.direct_branch_transfer'), 403);
+        abort_unless($this->isCentralHub(), 403);
+
+        $data = $request->validate([
+            'label_id' => 'nullable|integer|exists:raw_material_pending_labels,id',
+            'label_code' => 'nullable|string|max:64',
+            'branch_id' => 'required|integer|exists:branches,id',
+        ]);
+
+        if (empty($data['label_id']) && empty($data['label_code'])) {
+            return response()->json(['message' => 'يجب تحديد الكود.'], 422);
+        }
+
+        $branch = Branch::withoutGlobalScopes()
+            ->where('tenant_id', $request->user()->tenant_id)
+            ->where('is_active', true)
+            ->findOrFail($data['branch_id']);
+
+        $labelQuery = RawMaterialPendingLabel::query()
+            ->where('status', RawMaterialPendingLabel::STATUS_PENDING);
+
+        if (! empty($data['label_id'])) {
+            $labelQuery->where('id', $data['label_id']);
+        } else {
+            $labelQuery->where('label_code', strtoupper(trim($data['label_code'])));
+        }
+
+        $label = $labelQuery->first();
+        if (! $label) {
+            return response()->json(['message' => 'الكود غير صالح أو تم سحبه مسبقاً.'], 422);
+        }
+
+        try {
+            $result = $receive->receiveRaw($label, (int) $branch->id, $request->user());
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $msg = collect($e->errors())->flatten()->first() ?: 'تعذر تحويل الكود.';
+
+            return response()->json(['message' => $msg], 422);
+        }
+
+        $message = 'تم تحويل الكود إلى مخزون فرع '.$branch->name.'.';
+        if ($result['warnings'] !== []) {
+            $message .= ' تنبيه: المخزون المركزي كان ناقصاً لـ: '.implode('، ', $result['warnings']).'.';
+        }
+
+        if ($request->expectsJson() || $request->wantsJson() || $request->ajax()) {
+            return response()->json([
+                'success' => true,
+                'message' => $message,
+                'branch_id' => $branch->id,
+                'branch_name' => $branch->name,
+                'label_code' => $label->label_code,
+                'received_by' => $request->user()->name,
+            ]);
+        }
+
+        return back()->with('success', $message);
     }
 
     public function storeCombinedLabel(Request $request): JsonResponse
@@ -640,10 +659,12 @@ class RawMaterialController extends Controller
     {
         $lines = $label->resolveLines();
         $combined = $lines->count() > 1;
+        $label->loadMissing('receivedBy:id,name');
 
         return [
             'id' => $label->id,
             'received_at' => $label->received_at?->format('Y-m-d H:i'),
+            'received_by_name' => $label->receivedBy?->name,
             'product_name' => $combined
                 ? 'كود مجمّع ('.$lines->count().' مواد)'
                 : ($lines->first()?->product?->name ?? '—'),
@@ -663,10 +684,12 @@ class RawMaterialController extends Controller
     {
         $lines = $label->resolveLines();
         $combined = $lines->count() > 1;
+        $label->loadMissing('receivedBy:id,name');
 
         return [
             'id' => $label->id,
             'received_at' => $label->received_at?->format('Y-m-d H:i'),
+            'received_by_name' => $label->receivedBy?->name,
             'product_name' => $combined
                 ? 'كود مجمّع ('.$lines->count().' منتجات)'
                 : ($lines->first()?->product?->name ?? '—'),

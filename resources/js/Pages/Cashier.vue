@@ -92,6 +92,26 @@
       <div class="flex-1 flex flex-col overflow-hidden">
         <!-- شريط البحث ثابت -->
         <div class="flex-shrink-0 p-4 bg-white border-b border-gray-200 space-y-3">
+          <div
+            v-if="fridgeBarcodeSaleEnabled"
+            class="rounded-xl border-2 border-cyan-400 bg-cyan-50 p-3 space-y-2"
+          >
+            <label class="block text-sm font-bold text-cyan-900">مسح باركود وحدة التلاجة</label>
+            <div class="flex gap-2">
+              <input
+                ref="fridgeUnitScanInput"
+                v-model="fridgeUnitScanCode"
+                type="text"
+                autocomplete="off"
+                placeholder="امسح كود الوحدة (FU…) — يُضاف تلقائياً"
+                class="flex-1 p-3 border border-cyan-300 rounded-lg font-mono text-sm focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 bg-white"
+                @keydown.enter.prevent="submitFridgeUnitScan"
+                @input="onFridgeUnitScanInput"
+              />
+            </div>
+            <p v-if="fridgeUnitScanError" class="text-sm text-rose-700 font-semibold">{{ fridgeUnitScanError }}</p>
+            <p v-else class="text-xs text-cyan-800">امسح الكود فقط — يُضاف للسلة تلقائياً ويمكن مسح عدة أكواد متتالية.</p>
+          </div>
           <input 
             v-model="searchQuery" 
             type="text" 
@@ -145,6 +165,7 @@
                   {{ product.name }}
                   <span v-if="product.from_fridge" class="text-cyan-600 text-xs block">
                     تلاجة ({{ getFridgeQuantity(product) }})
+                    <span v-if="fridgeProductRequiresBarcode(product)" class="text-cyan-900 font-bold"> · باركود</span>
                     <span v-if="isFridgeOutOfStock(product)" class="text-red-600"> — نفد</span>
                   </span>
                 </h3>
@@ -168,12 +189,23 @@
                 </p>
 
                 <div class="mt-auto text-center">
-                  <input v-model.number="product.quantityToAdd" type="number" min="1" placeholder="العدد" class="p-2 border border-gray-300 rounded-lg text-center w-full text-sm" />
+                  <input
+                    v-if="!(product.from_fridge && fridgeProductRequiresBarcode(product))"
+                    v-model.number="product.quantityToAdd"
+                    type="number"
+                    min="1"
+                    placeholder="العدد"
+                    class="p-2 border border-gray-300 rounded-lg text-center w-full text-sm"
+                  />
                   <button
                     @click="product.from_fridge ? addFridgeToCart(product) : addToCart(product)"
                     class="text-white px-3 py-1.5 rounded-lg transition mt-2 w-full text-sm"
-                    :class="product.from_fridge ? 'bg-cyan-600 hover:bg-cyan-700' : 'bg-blue-500 hover:bg-blue-600'"
-                  >إضافة للسلة</button>
+                    :class="product.from_fridge
+                      ? (fridgeProductRequiresBarcode(product) ? 'bg-amber-500 hover:bg-amber-600' : 'bg-cyan-600 hover:bg-cyan-700')
+                      : 'bg-blue-500 hover:bg-blue-600'"
+                  >
+                    {{ product.from_fridge && fridgeProductRequiresBarcode(product) ? 'امسح الباركود للإضافة' : 'إضافة للسلة' }}
+                  </button>
                 </div>
               </div>
             </div>
@@ -209,9 +241,18 @@
               <span v-if="item.type === 'offer' && item.original_total" class="text-xs text-gray-400 line-through mr-1">{{ item.original_total }}</span>
             </div>
             <div v-if="item.type !== 'offer'" class="flex items-center gap-2 self-end sm:self-center">
-              <button @click="updateQuantity(index, -1)" :disabled="item.quantity <= 1" class="bg-yellow-500 text-white w-7 h-7 rounded-full transition disabled:opacity-50 text-sm">-</button>
+              <button
+                v-if="!item.fridge_unit_barcode_id"
+                @click="updateQuantity(index, -1)"
+                :disabled="item.quantity <= 1"
+                class="bg-yellow-500 text-white w-7 h-7 rounded-full transition disabled:opacity-50 text-sm"
+              >-</button>
               <span class="text-gray-700 font-bold w-8 text-center text-sm">{{ item.quantity }}</span>
-              <button @click="updateQuantity(index, 1)" class="bg-yellow-500 text-white w-7 h-7 rounded-full transition text-sm">+</button>
+              <button
+                v-if="!item.fridge_unit_barcode_id"
+                @click="updateQuantity(index, 1)"
+                class="bg-yellow-500 text-white w-7 h-7 rounded-full transition text-sm"
+              >+</button>
               <button @click="removeFromCart(index)" class="bg-red-500 text-white w-7 h-7 rounded-full transition mr-2 text-sm">×</button>
             </div>
             <div v-else class="flex items-center gap-2 self-end text-xs text-purple-600">
@@ -330,6 +371,42 @@
             إلغاء
           </button>
         </div>
+      </div>
+    </div>
+
+    <!-- تنبيه FIFO: منتج أقدم في التلاجة -->
+    <div
+      v-if="showFifoWarningModal"
+      class="fixed inset-0 bg-black/60 z-[60] flex items-center justify-center p-4"
+      @click.self="closeFifoWarningModal"
+    >
+      <div class="bg-white rounded-2xl shadow-2xl p-5 sm:p-6 w-full max-w-md border-4 border-amber-400" dir="rtl">
+        <div class="text-center mb-3">
+          <div class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-amber-100 text-3xl mb-2">⚠️</div>
+          <h3 class="text-lg font-black text-amber-950">{{ fifoWarning?.title || 'تنبيه من التلاجة' }}</h3>
+        </div>
+        <p class="text-sm sm:text-base text-gray-800 leading-relaxed text-center font-semibold whitespace-pre-line">
+          {{ fifoWarning?.message }}
+        </p>
+        <div v-if="fifoWarning" class="mt-4 grid grid-cols-2 gap-2 text-center text-xs">
+          <div class="rounded-xl bg-rose-50 border border-rose-200 px-2 py-2">
+            <div class="text-rose-700 font-bold">أقدم متبقي</div>
+            <div class="font-black text-rose-900 text-sm mt-0.5">{{ fifoWarning.oldest_coded_at }}</div>
+            <div class="text-rose-800 mt-0.5">{{ fifoWarning.older_count }} وحدة</div>
+          </div>
+          <div class="rounded-xl bg-emerald-50 border border-emerald-200 px-2 py-2">
+            <div class="text-emerald-700 font-bold">الممسوح الآن</div>
+            <div class="font-black text-emerald-900 text-sm mt-0.5">{{ fifoWarning.scanned_coded_at }}</div>
+            <div class="text-emerald-800 mt-0.5">أحدث من الأقدم</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="mt-5 w-full bg-amber-500 hover:bg-amber-600 text-white font-black py-3 rounded-xl text-base"
+          @click="closeFifoWarningModal"
+        >
+          تمام، فهمت
+        </button>
       </div>
     </div>
 
@@ -653,6 +730,7 @@
                     <td class="p-2">
                       {{ item.product_name }}
                       <span v-if="item.from_fridge" class="text-cyan-600 text-xs"> (تلاجة)</span>
+                      <span v-if="item.unit_code" class="block text-[10px] font-mono text-gray-500">{{ item.unit_code }}{{ item.coded_at ? ' · ' + item.coded_at : '' }}</span>
                     </td>
                     <td class="p-2 text-center">{{ item.quantity }}</td>
                     <td class="p-2 text-center">{{ item.price }}</td>
@@ -699,6 +777,7 @@ export default {
     categories: Array,
     fridgeProducts: { type: Array, default: () => [] },
     fridgeSectionEnabled: { type: Boolean, default: false },
+    fridgeBarcodeSaleEnabled: { type: Boolean, default: false },
     offers: { type: Array, default: () => [] },
   },
   data() {
@@ -707,6 +786,12 @@ export default {
       selectedCategoryId: null,
       showFridgeView: false,
       selectedFridgeCategoryId: null,
+      fridgeUnitScanCode: '',
+      fridgeUnitScanLoading: false,
+      fridgeUnitScanError: '',
+      fridgeUnitScanTimer: null,
+      showFifoWarningModal: false,
+      fifoWarning: null,
       rawCart: [],
       orderId: null,
       iframeVisible: false,
@@ -867,12 +952,14 @@ export default {
             price: entry.price,
             fridge_quantity: entry.fridge_quantity,
             config_id: entry.config_id,
+            require_unit_barcode: !!entry.require_unit_barcode,
           });
         } else {
           grouped[productId].price = entry.price;
           grouped[productId].fridge_quantity = entry.fridge_quantity;
           grouped[productId].config_id = entry.config_id;
           grouped[productId].size = null;
+          grouped[productId].require_unit_barcode = !!entry.require_unit_barcode;
         }
       }
 
@@ -998,7 +1085,128 @@ export default {
         this.addToCartDirect(product);
       }
     },
+    findFridgeConfigEntry(productId, size) {
+      const sizeKey = size == null ? '' : String(size);
+      return (this.fridgeProducts || []).find((fp) => {
+        if (Number(fp.product_id) !== Number(productId)) return false;
+        const fpSize = fp.size == null || fp.size === '' ? '' : String(fp.size);
+        return fpSize === sizeKey;
+      }) || null;
+    },
+    fridgeProductRequiresBarcode(product) {
+      if (!this.fridgeBarcodeSaleEnabled || !product?.from_fridge) return false;
+      const variant = this.getSelectedFridgeVariant(product);
+      const size = variant ? (variant.size ?? null) : (product.size ?? null);
+      if (variant && typeof variant.require_unit_barcode === 'boolean') {
+        return variant.require_unit_barcode;
+      }
+      if (typeof product.require_unit_barcode === 'boolean') {
+        return product.require_unit_barcode;
+      }
+      const entry = this.findFridgeConfigEntry(product.product_id || product.id, size);
+      if (entry && typeof entry.require_unit_barcode === 'boolean') {
+        return entry.require_unit_barcode;
+      }
+      // الخاصية مفعّلة ولم يُستثنَ المنتج صراحةً → إلزام المسح
+      return true;
+    },
+    cartLineRequiresUnitBarcode(item) {
+      if (!this.fridgeBarcodeSaleEnabled || !item?.from_fridge || item.type === 'offer') return false;
+      if (item.fridge_unit_barcode_id) return false;
+      const entry = this.findFridgeConfigEntry(item.product_id, item.size);
+      if (entry && typeof entry.require_unit_barcode === 'boolean') {
+        return entry.require_unit_barcode;
+      }
+      return true;
+    },
+    focusFridgeUnitScan(message = '') {
+      this.fridgeUnitScanError = message || '';
+      this.$nextTick(() => {
+        const el = this.$refs.fridgeUnitScanInput;
+        if (el) {
+          el.focus();
+          el.select?.();
+        }
+      });
+    },
+    clearFridgeUnitScanTimer() {
+      if (this.fridgeUnitScanTimer) {
+        clearTimeout(this.fridgeUnitScanTimer);
+        this.fridgeUnitScanTimer = null;
+      }
+    },
+    onFridgeUnitScanInput() {
+      this.clearFridgeUnitScanTimer();
+      const code = String(this.fridgeUnitScanCode || '').trim().toUpperCase();
+      // الماسح يكتب بسرعة ثم يتوقف — بعد توقف قصير نضيف تلقائياً
+      const looksComplete = /^FU[A-Z0-9]{8,}$/i.test(code) || code.length >= 10;
+      if (!looksComplete) return;
+      this.fridgeUnitScanTimer = setTimeout(() => {
+        this.submitFridgeUnitScan();
+      }, 120);
+    },
+    async submitFridgeUnitScan() {
+      this.clearFridgeUnitScanTimer();
+      if (!this.fridgeBarcodeSaleEnabled || this.fridgeUnitScanLoading) return;
+      const code = String(this.fridgeUnitScanCode || '').trim();
+      if (!code) return;
+      this.fridgeUnitScanLoading = true;
+      this.fridgeUnitScanError = '';
+      try {
+        const res = await axios.post(route('cashier.scan-fridge-unit'), { unit_code: code });
+        const unit = res.data?.unit;
+        if (!unit) {
+          throw new Error('empty');
+        }
+        const already = this.rawCart.some(
+          (i) => Number(i.fridge_unit_barcode_id) === Number(unit.fridge_unit_barcode_id)
+        );
+        if (already) {
+          this.fridgeUnitScanError = 'هذا الكود موجود بالفعل في السلة.';
+          this.fridgeUnitScanCode = '';
+          this.focusFridgeUnitScan(this.fridgeUnitScanError);
+          return;
+        }
+        this.rawCart.push({
+          cartItemId: `fridge-unit-${unit.fridge_unit_barcode_id}`,
+          product_id: unit.product_id,
+          category_id: unit.category_id,
+          name: unit.name,
+          size: unit.size || null,
+          price: parseFloat(unit.price) || 0,
+          quantity: 1,
+          from_fridge: true,
+          fridge_unit_barcode_id: unit.fridge_unit_barcode_id,
+          unit_code: unit.unit_code,
+          coded_at: unit.coded_at,
+        });
+        this.fridgeUnitScanCode = '';
+        this.fridgeUnitScanError = '';
+        if (res.data?.fifo_warning) {
+          this.fifoWarning = res.data.fifo_warning;
+          this.showFifoWarningModal = true;
+        } else {
+          this.focusFridgeUnitScan();
+        }
+      } catch (err) {
+        this.fridgeUnitScanError = err?.response?.data?.message || 'تعذر قراءة كود الوحدة.';
+        this.fridgeUnitScanCode = '';
+        this.focusFridgeUnitScan(this.fridgeUnitScanError);
+      } finally {
+        this.fridgeUnitScanLoading = false;
+      }
+    },
+    closeFifoWarningModal() {
+      this.showFifoWarningModal = false;
+      this.fifoWarning = null;
+      this.focusFridgeUnitScan();
+    },
     addFridgeToCart(product) {
+      if (this.fridgeProductRequiresBarcode(product)) {
+        this.selectFridgeView();
+        this.focusFridgeUnitScan('هذا المنتج يُباع بمسح باركود الوحدة فقط.');
+        return;
+      }
       const quantity = product.quantityToAdd || 1;
       const variant = this.getSelectedFridgeVariant(product);
       const size = variant ? (variant.size ?? null) : (product.size ?? null);
@@ -1133,10 +1341,21 @@ export default {
 
       this.cancelAddonModal();
     },
-    pushCartLine({ product_id, category_id, name, size, price, quantity, from_fridge }) {
-      const cartItemId = from_fridge
-        ? `fridge-${product_id}-${size || ''}`
-        : (size ? `${product_id}-${size}` : `${product_id}`);
+    pushCartLine({ product_id, category_id, name, size, price, quantity, from_fridge, fridge_unit_barcode_id }) {
+      if (from_fridge && this.fridgeBarcodeSaleEnabled && !fridge_unit_barcode_id) {
+        const entry = this.findFridgeConfigEntry(product_id, size);
+        const requires = entry ? entry.require_unit_barcode !== false : true;
+        if (requires) {
+          this.selectFridgeView();
+          this.focusFridgeUnitScan('هذا المنتج يُباع بمسح باركود الوحدة فقط.');
+          return;
+        }
+      }
+      const cartItemId = fridge_unit_barcode_id
+        ? `fridge-unit-${fridge_unit_barcode_id}`
+        : (from_fridge
+          ? `fridge-${product_id}-${size || ''}`
+          : (size ? `${product_id}-${size}` : `${product_id}`));
       const found = this.rawCart.find(
         (item) => item.cartItemId === cartItemId && !item.required_addon_bundle_key
       );
@@ -1153,6 +1372,7 @@ export default {
         price,
         quantity,
         from_fridge: !!from_fridge,
+        fridge_unit_barcode_id: fridge_unit_barcode_id || null,
       });
     },
     addToCart(product) {
@@ -1247,6 +1467,7 @@ export default {
     updateQuantity(index, change) {
       const item = this.cart[index];
       if (!item || item.type === 'offer') return;
+      if (item.fridge_unit_barcode_id) return;
       // للحزم ذات الإضافات: غيّر كمية الأب وكل إضافاته معاً
       if (item.required_addon_bundle_key) {
         const key = item.required_addon_bundle_key;
@@ -1291,6 +1512,17 @@ export default {
         return;
       }
 
+      const missingScan = this.rawCart.filter((item) => this.cartLineRequiresUnitBarcode(item));
+      if (missingScan.length) {
+        const names = missingScan.map((i) => i.name).filter(Boolean).join('، ');
+        this.selectFridgeView();
+        this.focusFridgeUnitScan(
+          `لا يمكن إصدار الفاتورة: «${names}» يتطلب مسح باركود الوحدة. احذف السطر من السلة وامسح كود FU.`
+        );
+        alert(`منتجات التلاجة التالية تتطلب مسح باركود الوحدة قبل البيع:\n${names}\n\nاحذفها من السلة وامسح كود الوحدة (FU…).`);
+        return;
+      }
+
       this.isCheckoutLoading = true;
 
       // معرف ثابت لنفس محاولة البيع — لا يتغير عند إعادة المحاولة بعد ضعف الشبكة
@@ -1321,6 +1553,7 @@ export default {
             price: parseFloat(item.price) || 0,
             size: item.size,
             from_fridge: !!item.from_fridge,
+            fridge_unit_barcode_id: item.fridge_unit_barcode_id || null,
             is_required_addon: !!item.is_required_addon,
             required_addon_bundle_key: item.required_addon_bundle_key || null,
             required_addon_group_id: item.required_addon_group_id || null,
@@ -1714,11 +1947,17 @@ export default {
 
 
   },
+  beforeUnmount() {
+    this.clearFridgeUnitScanTimer();
+  },
   mounted() {
     this.initializeProducts();
     this.initializeFridgeProducts();
     document.addEventListener('keydown', this.handleEscape);
     window.addEventListener('message', this.handleIframeMessage);
+    if (this.fridgeBarcodeSaleEnabled) {
+      this.focusFridgeUnitScan();
+    }
     
     // الحصول على الوردية الحالية
     this.getCurrentShift();

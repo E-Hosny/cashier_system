@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Tenant;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * ميزات الـ tenant التي تتحكم في ظهور مجموعات الصلاحيات.
@@ -35,6 +36,9 @@ class TenantFeatures
 
             // ميزات اختيارية مربوطة بإعدادات الـ tenant
             'closing_photos' => (bool) ($tenant?->closing_photo_reports_enabled),
+            'fridge_barcode_sale' => (bool) ($tenant?->fridge_barcode_sale_enabled),
+            'fridge_waste' => (bool) ($tenant?->fridge_barcode_sale_enabled)
+                && (bool) ($tenant?->fridge_waste_enabled),
         ];
     }
 
@@ -46,6 +50,13 @@ class TenantFeatures
     {
         return match ($feature) {
             'closing_photos' => Tenant::query()->where('closing_photo_reports_enabled', true)->exists(),
+            'fridge_barcode_sale' => Schema::hasColumn('tenants', 'fridge_barcode_sale_enabled')
+                && Tenant::query()->where('fridge_barcode_sale_enabled', true)->exists(),
+            'fridge_waste' => Schema::hasColumn('tenants', 'fridge_waste_enabled')
+                && Tenant::query()
+                    ->where('fridge_barcode_sale_enabled', true)
+                    ->where('fridge_waste_enabled', true)
+                    ->exists(),
             default => true,
         };
     }

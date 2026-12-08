@@ -10,6 +10,8 @@ use App\Http\Controllers\Admin\SalesReportController;
 use App\Http\Controllers\CashierController;
 use App\Http\Controllers\PurchaseController;
 use App\Http\Controllers\Admin\CategoryController;
+use App\Http\Controllers\Admin\FridgeAgeMonitorController;
+use App\Http\Controllers\Admin\FridgeWasteController;
 use App\Http\Controllers\Admin\FridgeController;
 use App\Http\Controllers\Admin\RawMaterialController;
 use App\Http\Controllers\Admin\InventoryCountController;
@@ -146,17 +148,32 @@ Route::middleware([
         Route::get('/raw-materials/fridge/ingredients', [FridgeController::class, 'productIngredients'])->name('admin.fridge.ingredients');
         Route::get('/raw-materials/fridge/labels/{label}/print', [FridgeController::class, 'printLabel'])->name('admin.fridge.labels.print');
     });
+
+    Route::middleware(['permission:inventory.fridge_monitor'])->group(function () {
+        Route::get('/fridge-monitor', [FridgeAgeMonitorController::class, 'index'])->name('admin.fridge-monitor.index');
+    });
+    Route::middleware(['permission:inventory.fridge_waste'])->group(function () {
+        Route::get('/fridge-waste', [FridgeWasteController::class, 'index'])->name('admin.fridge-waste.index');
+        Route::post('/fridge-waste', [FridgeWasteController::class, 'store'])->name('admin.fridge-waste.store');
+    });
     Route::middleware(['permission:inventory.fridge_manage|inventory.manage'])->group(function () {
         Route::post('/raw-materials/fridge/configs', [FridgeController::class, 'storeConfig'])->name('admin.fridge.configs.store');
         Route::put('/raw-materials/fridge/configs/{config}', [FridgeController::class, 'updateConfig'])->name('admin.fridge.configs.update');
         Route::post('/raw-materials/fridge/configs/{config}/archive', [FridgeController::class, 'archiveConfig'])->name('admin.fridge.configs.archive');
         Route::post('/raw-materials/fridge/configs/{config}/restore', [FridgeController::class, 'restoreConfig'])->name('admin.fridge.configs.restore');
         Route::post('/raw-materials/fridge/configs/{config}/closing-count-exclusion', [FridgeController::class, 'toggleClosingCountExclusion'])->name('admin.fridge.configs.closing-count-exclusion');
+        Route::post('/raw-materials/fridge/configs/{config}/barcode-sale-exclusion', [FridgeController::class, 'toggleBarcodeSaleExclusion'])->name('admin.fridge.configs.barcode-sale-exclusion');
         Route::delete('/raw-materials/fridge/configs/{config}', [FridgeController::class, 'destroyConfig'])->name('admin.fridge.configs.destroy');
         Route::post('/raw-materials/fridge/combined-labels', [FridgeController::class, 'storeCombinedLabel'])->name('admin.fridge.combined-labels.store');
         Route::post('/raw-materials/fridge/configs/{config}/labels', [FridgeController::class, 'storeLabel'])->name('admin.fridge.labels.store');
         Route::put('/raw-materials/fridge/branch/{branch}/stocks/{config}', [FridgeController::class, 'updateBranchStock'])
             ->name('admin.fridge.branch-stock.update');
+    });
+    Route::middleware(['permission:inventory.direct_branch_transfer'])->group(function () {
+        Route::post('/raw-materials/labels/assign-to-branch', [RawMaterialController::class, 'assignLabelToBranch'])
+            ->name('admin.raw-materials.labels.assign-to-branch');
+        Route::post('/raw-materials/fridge/labels/assign-to-branch', [FridgeController::class, 'assignLabelToBranch'])
+            ->name('admin.fridge.labels.assign-to-branch');
     });
 
     Route::middleware(['permission:inventory.view|inventory.manage'])->group(function () {
@@ -241,6 +258,7 @@ Route::middleware([
         Route::put('/branches/{branch}/printers', [TenantSettingsController::class, 'updateBranchPrinters'])->name('branches.printers.update');
         Route::put('/fixed-salary-withdraw-limit', [TenantSettingsController::class, 'updateFixedSalaryWithdrawLimit'])->name('fixed-salary-withdraw-limit.update');
         Route::put('/sales-report-show-refunds', [TenantSettingsController::class, 'updateSalesReportShowRefunds'])->name('sales-report-show-refunds.update');
+        Route::put('/fridge-barcode-sale', [TenantSettingsController::class, 'updateFridgeBarcodeSale'])->name('fridge-barcode-sale.update');
         Route::post('/qz-keys', [TenantSettingsController::class, 'uploadQzKeys'])->name('qz-keys.upload');
         Route::get('/qz-trust-package', [QzTrayController::class, 'downloadTrustPackage'])->name('qz-trust-package.download');
     });
@@ -286,9 +304,11 @@ Route::middleware([
             Route::get('/raw-materials/branch-pull', [RawMaterialController::class, 'branchPullForm'])->name('admin.raw-materials.branch-pull');
             Route::post('/raw-materials/branch-pull', [RawMaterialController::class, 'branchPullStore'])->name('admin.raw-materials.branch-pull.store');
         });
-        Route::middleware(['permission:inventory.fridge_pull'])->group(function () {
+        Route::middleware(['permission:inventory.fridge_pull|inventory.fridge_manage|inventory.manage'])->group(function () {
             Route::get('/raw-materials/fridge-pull', [FridgeController::class, 'fridgePullForm'])->name('admin.fridge.pull');
             Route::post('/raw-materials/fridge-pull', [FridgeController::class, 'fridgePullStore'])->name('admin.fridge.pull.store');
+            Route::get('/raw-materials/fridge/labels/{label}/unit-print', [FridgeController::class, 'printUnitLabels'])->name('admin.fridge.labels.unit-print');
+            Route::post('/raw-materials/fridge/labels/{label}/unit-print/mark', [FridgeController::class, 'markUnitLabelsPrinted'])->name('admin.fridge.labels.unit-print.mark');
         });
 
         // Employees — المسارات الثابتة قبل {employee}
@@ -364,6 +384,7 @@ Route::middleware([
         // Cashier & Invoices
         Route::middleware(['permission:cashier.use'])->group(function () {
             Route::get('/cashier', [CashierController::class, 'index'])->name('cashier.index');
+            Route::post('/cashier/scan-fridge-unit', [CashierController::class, 'scanFridgeUnit'])->name('cashier.scan-fridge-unit');
             Route::post('/store-order', [CashierController::class, 'store'])->name('cashier.store');
             Route::get('/invoice/{orderId}', [CashierController::class, 'invoice'])->name('invoice.show');
             Route::get('/invoice-html/{orderId}', [CashierController::class, 'invoiceHtml']);

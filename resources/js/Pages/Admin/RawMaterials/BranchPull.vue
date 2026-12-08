@@ -132,11 +132,12 @@ function submit() {
                                     <th class="border border-gray-200 p-2">المادة</th>
                                     <th class="border border-gray-200 p-2">القطع</th>
                                     <th class="border border-gray-200 p-2">الكود</th>
+                                    <th class="border border-gray-200 p-2">بواسطة</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <tr v-if="todayPulls.length === 0">
-                                    <td colspan="4" class="text-center p-6 text-gray-500">لا توجد مسحوبات في يوم العمل المحدد.</td>
+                                    <td colspan="5" class="text-center p-6 text-gray-500">لا توجد مسحوبات في يوم العمل المحدد.</td>
                                 </tr>
                                 <tr v-for="row in todayPulls" :key="row.id">
                                     <td class="border border-gray-200 p-2 text-center">{{ row.received_at }}</td>
@@ -153,6 +154,9 @@ function submit() {
                                         <span v-else class="text-gray-500">—</span>
                                     </td>
                                     <td class="border border-gray-200 p-2 text-center font-mono text-xs">{{ row.label_code }}</td>
+                                    <td class="border border-gray-200 p-2 text-center text-sm">
+                                        {{ row.received_by_name || '—' }}
+                                    </td>
                                 </tr>
                             </tbody>
                         </table>
