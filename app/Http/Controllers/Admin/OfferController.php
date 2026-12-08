@@ -7,9 +7,11 @@ use App\Models\Category;
 use App\Models\Offer;
 use App\Models\OfferRule;
 use App\Models\OfferRuleProduct;
+use App\Models\OfferUnitPrice;
 use App\Models\Product;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
 class OfferController extends Controller
@@ -19,7 +21,7 @@ class OfferController extends Controller
         abort_unless(auth()->user()?->canAny(['offers.view', 'offers.manage']), 403);
 
         $offers = Offer::query()
-            ->withCount('rules')
+            ->withCount(['rules', 'unitPrices'])
             ->orderByDesc('priority')
             ->orderByDesc('id')
             ->get()
@@ -27,12 +29,15 @@ class OfferController extends Controller
                 'id' => $offer->id,
                 'name' => $offer->name,
                 'description' => $offer->description,
-                'offer_price' => (float) $offer->offer_price,
+                'kind' => $offer->kind ?: Offer::KIND_BUNDLE,
+                'offer_price' => $offer->offer_price !== null ? (float) $offer->offer_price : null,
+                'min_quantity' => $offer->min_quantity !== null ? (int) $offer->min_quantity : null,
                 'is_active' => $offer->is_active,
                 'priority' => (int) $offer->priority,
                 'starts_at' => optional($offer->starts_at)?->format('Y-m-d\TH:i'),
                 'ends_at' => optional($offer->ends_at)?->format('Y-m-d\TH:i'),
-                'rules_count' => $offer->rules_count,
+                'rules_count' => (int) $offer->rules_count,
+                'unit_prices_count' => (int) $offer->unit_prices_count,
             ]);
 
         return Inertia::render('Admin/Offers/Index', [
@@ -58,7 +63,11 @@ class OfferController extends Controller
 
         DB::transaction(function () use ($data) {
             $offer = Offer::create($data['offer']);
-            $this->syncRules($offer, $data['rules']);
+            if (($data['offer']['kind'] ?? Offer::KIND_BUNDLE) === Offer::KIND_UNIT_PRICE) {
+                $this->syncUnitPrices($offer, $data['unit_prices']);
+            } else {
+                $this->syncRules($offer, $data['rules']);
+            }
         });
 
         return redirect()->route('admin.offers.index')->with('success', 'تم إنشاء العرض بنجاح');
@@ -68,14 +77,17 @@ class OfferController extends Controller
     {
         abort_unless(auth()->user()?->canAny(['offers.view', 'offers.manage']), 403);
 
-        $offer->load(['rules.products.product:id,name']);
+        $offer->load(['rules.products.product:id,name', 'unitPrices.product:id,name', 'category:id,name']);
 
         return Inertia::render('Admin/Offers/Form', [
             'offer' => [
                 'id' => $offer->id,
                 'name' => $offer->name,
                 'description' => $offer->description,
-                'offer_price' => (float) $offer->offer_price,
+                'kind' => $offer->kind ?: Offer::KIND_BUNDLE,
+                'offer_price' => $offer->offer_price !== null ? (float) $offer->offer_price : null,
+                'min_quantity' => $offer->min_quantity !== null ? (int) $offer->min_quantity : 2,
+                'category_id' => $offer->category_id,
                 'is_active' => $offer->is_active,
                 'priority' => (int) $offer->priority,
                 'starts_at' => optional($offer->starts_at)?->format('Y-m-d\TH:i'),
@@ -92,6 +104,12 @@ class OfferController extends Controller
                         'quantity' => (int) $rp->quantity,
                         'size' => $rp->size,
                     ])->values()->all(),
+                ])->values()->all(),
+                'unit_prices' => $offer->unitPrices->map(fn (OfferUnitPrice $row) => [
+                    'product_id' => $row->product_id,
+                    'product_name' => optional($row->product)->name,
+                    'size' => $row->size,
+                    'unit_price' => (float) $row->unit_price,
                 ])->values()->all(),
             ],
             ...$this->formOptions(),
@@ -110,7 +128,13 @@ class OfferController extends Controller
                 $rule->products()->delete();
                 $rule->delete();
             });
-            $this->syncRules($offer, $data['rules']);
+            $offer->unitPrices()->delete();
+
+            if (($data['offer']['kind'] ?? Offer::KIND_BUNDLE) === Offer::KIND_UNIT_PRICE) {
+                $this->syncUnitPrices($offer, $data['unit_prices']);
+            } else {
+                $this->syncRules($offer, $data['rules']);
+            }
         });
 
         return redirect()->route('admin.offers.index')->with('success', 'تم تحديث العرض بنجاح');
@@ -148,7 +172,19 @@ class OfferController extends Controller
 
     private function validateOffer(Request $request): array
     {
+        $kind = $request->input('kind', Offer::KIND_BUNDLE);
+
+        if ($kind === Offer::KIND_UNIT_PRICE) {
+            return $this->validateUnitPriceOffer($request);
+        }
+
+        return $this->validateBundleOffer($request);
+    }
+
+    private function validateBundleOffer(Request $request): array
+    {
         $validated = $request->validate([
+            'kind' => 'nullable|in:bundle,unit_price',
             'name' => 'required|string|max:255',
             'description' => 'nullable|string|max:2000',
             'offer_price' => 'required|numeric|min:0',
@@ -169,26 +205,26 @@ class OfferController extends Controller
 
         foreach ($validated['rules'] as $index => $rule) {
             if ($rule['rule_type'] === Offer::RULE_CATEGORY_PICK && empty($rule['category_id'])) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
+                throw ValidationException::withMessages([
                     "rules.{$index}.category_id" => 'يجب اختيار فئة لهذا الشرط.',
                 ]);
             }
             if ($rule['rule_type'] === Offer::RULE_CATEGORY_PICK && ! empty($rule['category_id'])) {
                 $categorySizes = $this->sizesForCategory((int) $rule['category_id']);
                 if (! empty($categorySizes) && empty($rule['size'])) {
-                    throw \Illuminate\Validation\ValidationException::withMessages([
+                    throw ValidationException::withMessages([
                         "rules.{$index}.size" => 'يجب اختيار حجم لهذا الشرط لأن منتجات الفئة لها أحجام.',
                     ]);
                 }
                 if (! empty($rule['size']) && ! empty($categorySizes) && ! in_array($rule['size'], $categorySizes, true)) {
-                    throw \Illuminate\Validation\ValidationException::withMessages([
+                    throw ValidationException::withMessages([
                         "rules.{$index}.size" => 'الحجم المحدد غير متاح لمنتجات هذه الفئة.',
                     ]);
                 }
             }
             if (in_array($rule['rule_type'], [Offer::RULE_FIXED_PRODUCTS, Offer::RULE_PRODUCT_PICK], true)
                 && empty($rule['products'])) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
+                throw ValidationException::withMessages([
                     "rules.{$index}.products" => 'يجب اختيار منتج واحد على الأقل.',
                 ]);
             }
@@ -201,12 +237,12 @@ class OfferController extends Controller
                     }
                     $availableSizes = $product->available_sizes;
                     if (! empty($availableSizes) && empty($productRow['size'])) {
-                        throw \Illuminate\Validation\ValidationException::withMessages([
+                        throw ValidationException::withMessages([
                             "rules.{$index}.products.{$productIndex}.size" => 'يجب اختيار حجم للمنتج «'.$product->name.'».',
                         ]);
                     }
                     if (! empty($productRow['size']) && ! empty($availableSizes) && ! in_array($productRow['size'], $availableSizes, true)) {
-                        throw \Illuminate\Validation\ValidationException::withMessages([
+                        throw ValidationException::withMessages([
                             "rules.{$index}.products.{$productIndex}.size" => 'الحجم المحدد غير متاح لهذا المنتج.',
                         ]);
                     }
@@ -218,14 +254,182 @@ class OfferController extends Controller
             'offer' => [
                 'name' => $validated['name'],
                 'description' => $validated['description'] ?? null,
+                'kind' => Offer::KIND_BUNDLE,
                 'offer_price' => $validated['offer_price'],
+                'min_quantity' => null,
+                'category_id' => null,
                 'is_active' => $validated['is_active'] ?? true,
                 'priority' => $validated['priority'] ?? 0,
                 'starts_at' => $validated['starts_at'] ?? null,
                 'ends_at' => $validated['ends_at'] ?? null,
             ],
             'rules' => $validated['rules'],
+            'unit_prices' => [],
         ];
+    }
+
+    private function validateUnitPriceOffer(Request $request): array
+    {
+        $validated = $request->validate([
+            'kind' => 'required|in:unit_price',
+            'name' => 'required|string|max:255',
+            'description' => 'nullable|string|max:2000',
+            'min_quantity' => 'required|integer|min:2|max:50',
+            'category_id' => 'nullable|integer|exists:categories,id',
+            'is_active' => 'boolean',
+            'priority' => 'integer|min:0|max:999',
+            'starts_at' => 'nullable|date',
+            'ends_at' => 'nullable|date|after_or_equal:starts_at',
+            'unit_prices' => 'required|array|min:1',
+            'unit_prices.*.product_id' => 'nullable|integer|exists:products,id',
+            'unit_prices.*.size' => 'nullable|string|max:64',
+            'unit_prices.*.unit_price' => 'required|numeric|min:0',
+        ]);
+
+        $unitPrices = collect($validated['unit_prices'])->map(fn ($row) => [
+            'product_id' => $row['product_id'] ?? null,
+            'size' => $this->normalizeSize($row['size'] ?? null),
+            'unit_price' => round((float) $row['unit_price'], 2),
+        ])->values();
+
+        $categoryId = $validated['category_id'] ?? null;
+        $productIds = $unitPrices->pluck('product_id')->filter()->unique()->values()->all();
+        $hasProductRows = $productIds !== [];
+        $hasCategoryRows = $unitPrices->contains(fn ($row) => empty($row['product_id']));
+
+        if (! $hasProductRows && ! $hasCategoryRows) {
+            throw ValidationException::withMessages([
+                'unit_prices' => 'أضف منتجات محددة و/أو فئة واحدة على الأقل مع أسعارها.',
+            ]);
+        }
+
+        if ($hasCategoryRows) {
+            if (empty($categoryId)) {
+                throw ValidationException::withMessages([
+                    'category_id' => 'يجب اختيار الفئة لعرض أسعار الفئة.',
+                ]);
+            }
+            $this->assertCategoryUnitPricesComplete((int) $categoryId, $unitPrices->all());
+        } elseif (! empty($categoryId)) {
+            throw ValidationException::withMessages([
+                'category_id' => 'أزل الفئة أو أكمل أسعار أحجامها.',
+            ]);
+        }
+
+        if ($hasProductRows) {
+            $this->assertProductUnitPricesComplete($productIds, $unitPrices->all());
+        }
+
+        return [
+            'offer' => [
+                'name' => $validated['name'],
+                'description' => $validated['description'] ?? null,
+                'kind' => Offer::KIND_UNIT_PRICE,
+                'offer_price' => null,
+                'min_quantity' => (int) $validated['min_quantity'],
+                'category_id' => $hasCategoryRows ? (int) $categoryId : null,
+                'is_active' => $validated['is_active'] ?? true,
+                'priority' => $validated['priority'] ?? 0,
+                'starts_at' => $validated['starts_at'] ?? null,
+                'ends_at' => $validated['ends_at'] ?? null,
+            ],
+            'rules' => [],
+            'unit_prices' => $unitPrices->all(),
+        ];
+    }
+
+    /**
+     * @param  list<int>  $productIds
+     * @param  list<array{product_id:?int,size:?string,unit_price:float}>  $unitPrices
+     */
+    private function assertProductUnitPricesComplete(array $productIds, array $unitPrices): void
+    {
+        $products = Product::query()->whereIn('id', $productIds)->get()->keyBy('id');
+        $grouped = collect($unitPrices)->groupBy(fn ($row) => (string) $row['product_id']);
+
+        foreach ($productIds as $productId) {
+            $product = $products->get($productId);
+            if (! $product) {
+                throw ValidationException::withMessages([
+                    'unit_prices' => 'أحد المنتجات المحددة غير موجود.',
+                ]);
+            }
+
+            $rows = $grouped->get((string) $productId, collect());
+            $sizes = $product->available_sizes;
+            if ($sizes === []) {
+                $hasNull = $rows->contains(fn ($row) => empty($row['size']));
+                if (! $hasNull) {
+                    throw ValidationException::withMessages([
+                        'unit_prices' => 'حدد سعر العرض للمنتج «'.$product->name.'».',
+                    ]);
+                }
+                if ($rows->count() !== 1) {
+                    throw ValidationException::withMessages([
+                        'unit_prices' => 'المنتج «'.$product->name.'» بدون أحجام — سعر واحد فقط.',
+                    ]);
+                }
+
+                continue;
+            }
+
+            foreach ($sizes as $size) {
+                $found = $rows->first(fn ($row) => ($row['size'] ?? null) === $size);
+                if (! $found) {
+                    throw ValidationException::withMessages([
+                        'unit_prices' => 'يجب تحديد سعر لكل حجم للمنتج «'.$product->name.'» (ناقص: '.$size.').',
+                    ]);
+                }
+            }
+
+            $extra = $rows->first(fn ($row) => ! in_array($row['size'] ?? null, $sizes, true));
+            if ($extra) {
+                throw ValidationException::withMessages([
+                    'unit_prices' => 'حجم غير صالح للمنتج «'.$product->name.'».',
+                ]);
+            }
+        }
+    }
+
+    /**
+     * @param  list<array{product_id:?int,size:?string,unit_price:float}>  $unitPrices
+     */
+    private function assertCategoryUnitPricesComplete(int $categoryId, array $unitPrices): void
+    {
+        $requiredSizes = $this->sizesForCategory($categoryId);
+        $needsNullSize = $this->categoryHasSizelessProducts($categoryId);
+        $rows = collect($unitPrices);
+
+        if ($requiredSizes === [] && ! $needsNullSize) {
+            $needsNullSize = true;
+        }
+
+        foreach ($requiredSizes as $size) {
+            $found = $rows->first(fn ($row) => ($row['size'] ?? null) === $size);
+            if (! $found) {
+                throw ValidationException::withMessages([
+                    'unit_prices' => 'يجب تحديد سعر لكل حجم في الفئة (ناقص: '.$size.').',
+                ]);
+            }
+        }
+
+        if ($needsNullSize) {
+            $hasNull = $rows->contains(fn ($row) => empty($row['size']));
+            if (! $hasNull) {
+                throw ValidationException::withMessages([
+                    'unit_prices' => 'حدد سعراً للمنتجات بدون حجم في هذه الفئة.',
+                ]);
+            }
+        }
+    }
+
+    private function categoryHasSizelessProducts(int $categoryId): bool
+    {
+        return Product::query()
+            ->where('type', 'finished')
+            ->where('category_id', $categoryId)
+            ->get(['size_variants'])
+            ->contains(fn (Product $product) => empty($product->available_sizes));
     }
 
     private function syncRules(Offer $offer, array $rules): void
@@ -257,6 +461,21 @@ class OfferController extends Controller
                     ]);
                 }
             }
+        }
+    }
+
+    /**
+     * @param  list<array{product_id:?int,size:?string,unit_price:float}>  $unitPrices
+     */
+    private function syncUnitPrices(Offer $offer, array $unitPrices): void
+    {
+        foreach ($unitPrices as $row) {
+            OfferUnitPrice::create([
+                'offer_id' => $offer->id,
+                'product_id' => $row['product_id'] ?: null,
+                'size' => $this->normalizeSize($row['size'] ?? null),
+                'unit_price' => $row['unit_price'],
+            ]);
         }
     }
 

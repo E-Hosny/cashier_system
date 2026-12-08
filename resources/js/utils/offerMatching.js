@@ -8,6 +8,14 @@ export function applyOffersToCart(offers, cartItems) {
   const applied = [];
 
   for (const offer of sortedOffers) {
+    if ((offer.kind || 'bundle') === 'unit_price') {
+      const match = tryMatchUnitPriceOffer(offer, units);
+      if (!match) continue;
+      match.usedKeys.forEach((key) => delete units[key]);
+      applied.push(buildAppliedUnitPriceBundle(offer, match.units));
+      continue;
+    }
+
     while (true) {
       const match = tryMatchOffer(offer, units);
       if (!match) break;
@@ -43,6 +51,45 @@ function expandCartUnits(cartItems) {
   return units;
 }
 
+function tryMatchUnitPriceOffer(offer, units) {
+  const minQuantity = Math.max(2, parseInt(offer.min_quantity, 10) || 2);
+  const matched = [];
+  const usedKeys = [];
+
+  Object.entries(units).forEach(([key, unit]) => {
+    if (lookupUnitPrice(offer, unit) == null) return;
+    matched.push(unit);
+    usedKeys.push(key);
+  });
+
+  if (matched.length < minQuantity) return null;
+  return { units: matched, usedKeys };
+}
+
+function lookupUnitPrice(offer, unit) {
+  const unitPrices = offer.unit_prices || [];
+  const size = normalizeSizeKey(unit.size);
+
+  // Product-specific prices take precedence over category prices.
+  const productRow = unitPrices.find(
+    (r) => r.product_id && idsEqual(r.product_id, unit.product_id) && normalizeSizeKey(r.size) === size
+  );
+  if (productRow) {
+    return round2(parseFloat(productRow.unit_price) || 0);
+  }
+
+  if (offer.category_id && idsEqual(unit.category_id, offer.category_id)) {
+    const categoryRow = unitPrices.find(
+      (r) => !r.product_id && normalizeSizeKey(r.size) === size
+    );
+    if (categoryRow) {
+      return round2(parseFloat(categoryRow.unit_price) || 0);
+    }
+  }
+
+  return null;
+}
+
 function tryMatchOffer(offer, units) {
   const usedKeys = [];
   const matchedUnits = [];
@@ -71,6 +118,15 @@ function sizeMatches(actual, required) {
   if (!need) return true;
   const got = actual == null ? '' : String(actual).trim();
   return got === need;
+}
+
+function normalizeSizeKey(size) {
+  if (size == null || size === '') return '';
+  return String(size).trim();
+}
+
+function round2(n) {
+  return Math.round(n * 100) / 100;
 }
 
 function pickForRule(rule, units, usedKeys) {
@@ -185,13 +241,62 @@ function buildAppliedBundle(offer, units) {
     name: `🎁 ${offer.name}`,
     price: parseFloat(offer.offer_price) || 0,
     quantity: 1,
-    original_total: Math.round(originalTotal * 100) / 100,
-    savings: Math.round(Math.max(0, originalTotal - (parseFloat(offer.offer_price) || 0)) * 100) / 100,
+    original_total: round2(originalTotal),
+    savings: round2(Math.max(0, originalTotal - (parseFloat(offer.offer_price) || 0))),
     components,
   };
 }
 
+function buildAppliedUnitPriceBundle(offer, units) {
+  const grouped = {};
+  let offerTotal = 0;
+  let originalTotal = 0;
+
+  units.forEach((unit) => {
+    const offerUnitPrice = lookupUnitPrice(offer, unit);
+    if (offerUnitPrice == null) return;
+    const key = `${unit.product_id}|${unit.size || ''}|${unit.from_fridge ? 1 : 0}`;
+    if (!grouped[key]) {
+      grouped[key] = {
+        product_id: unit.product_id,
+        product_name: unit.name,
+        size: unit.size,
+        quantity: 0,
+        unit_price: unit.price,
+        offer_unit_price: offerUnitPrice,
+        from_fridge: !!unit.from_fridge,
+      };
+    }
+    grouped[key].quantity += 1;
+    offerTotal += offerUnitPrice;
+    originalTotal += unit.price;
+  });
+
+  return {
+    cartItemId: `offer-${offer.id}-${crypto.randomUUID()}`,
+    type: 'offer',
+    offer_kind: 'unit_price',
+    offer_id: offer.id,
+    name: `🎁 ${offer.name}`,
+    price: round2(offerTotal),
+    quantity: 1,
+    original_total: round2(originalTotal),
+    savings: round2(Math.max(0, originalTotal - offerTotal)),
+    components: Object.values(grouped),
+  };
+}
+
 export function describeOfferRules(offer) {
+  if ((offer.kind || 'bundle') === 'unit_price') {
+    const minQty = offer.min_quantity || 2;
+    const productCount = new Set((offer.unit_prices || []).map((r) => r.product_id).filter(Boolean)).size;
+    const parts = [];
+    if (productCount > 0) parts.push(`${productCount} منتج`);
+    if (offer.category_id) parts.push('فئة');
+    const scope = parts.length ? parts.join(' + ') : 'نطاق محدد';
+    return `سعر مخفّض (${scope}) من ${minQty} قطع فأكثر`;
+  }
+
   return (offer.rules || [])
     .map((rule) => {
       if (rule.rule_type === 'fixed_products') {

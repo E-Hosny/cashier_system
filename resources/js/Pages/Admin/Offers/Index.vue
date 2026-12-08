@@ -8,7 +8,7 @@
       <div class="max-w-6xl mx-auto sm:px-6 lg:px-8 space-y-6">
         <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <p class="text-sm text-gray-600">
-            أنشئ عروضاً مرنة: منتجات محددة، أو أي عدد من فئة، أو مجموعة منتجات — يُطبَّق الخصم تلقائياً في الكاشير.
+            باقات بسعر ثابت، أو أسعار كمية مخفّضة لمنتجات/فئة عند شراء حد أدنى — يُطبَّق الخصم تلقائياً في الكاشير وتقارير المبيعات.
           </p>
           <Link
             :href="route('admin.offers.create')"
@@ -36,15 +36,34 @@
                 <span class="text-xs bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded-full">
                   أولوية {{ offer.priority }}
                 </span>
+                <span
+                  class="text-xs px-2 py-0.5 rounded-full"
+                  :class="offer.kind === 'unit_price' ? 'bg-teal-100 text-teal-800' : 'bg-purple-100 text-purple-800'"
+                >
+                  {{ offer.kind === 'unit_price' ? 'أسعار كمية' : 'باقة' }}
+                </span>
               </div>
               <p v-if="offer.description" class="text-sm text-gray-600 mt-1">{{ offer.description }}</p>
-              <p class="text-sm text-gray-500 mt-1">{{ offer.rules_count }} شرط/شريحة</p>
+              <p class="text-sm text-gray-500 mt-1">
+                <template v-if="offer.kind === 'unit_price'">
+                  من {{ offer.min_quantity || 2 }} قطع فأكثر · {{ offer.unit_prices_count || 0 }} سعر
+                </template>
+                <template v-else>
+                  {{ offer.rules_count }} شرط/شريحة
+                </template>
+              </p>
             </div>
 
             <div class="flex flex-wrap items-center gap-3">
               <div class="text-center bg-amber-50 px-4 py-2 rounded-lg">
-                <div class="text-xl font-bold text-amber-700">{{ formatPrice(offer.offer_price) }}</div>
-                <div class="text-xs text-amber-800">سعر العرض</div>
+                <template v-if="offer.kind === 'unit_price'">
+                  <div class="text-xl font-bold text-amber-700">≥ {{ offer.min_quantity || 2 }}</div>
+                  <div class="text-xs text-amber-800">حد الكمية</div>
+                </template>
+                <template v-else>
+                  <div class="text-xl font-bold text-amber-700">{{ formatPrice(offer.offer_price) }}</div>
+                  <div class="text-xs text-amber-800">سعر العرض</div>
+                </template>
               </div>
               <Link
                 :href="route('admin.offers.edit', offer.id)"

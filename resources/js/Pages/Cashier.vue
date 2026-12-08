@@ -214,7 +214,10 @@
               <button @click="updateQuantity(index, 1)" class="bg-yellow-500 text-white w-7 h-7 rounded-full transition text-sm">+</button>
               <button @click="removeFromCart(index)" class="bg-red-500 text-white w-7 h-7 rounded-full transition mr-2 text-sm">×</button>
             </div>
-            <div v-else class="text-xs text-purple-600 self-end">تلقائي</div>
+            <div v-else class="flex items-center gap-2 self-end text-xs text-purple-600">
+              <span>تلقائي</span>
+              <button @click="removeFromCart(index)" class="bg-red-500 text-white w-7 h-7 rounded-full transition text-sm" title="إزالة العرض من السلة">×</button>
+            </div>
           </div>
         </div>
 
@@ -1203,13 +1206,43 @@ export default {
     },
     removeFromCart(index) {
       const item = this.cart[index];
-      if (!item || item.type === 'offer') return;
+      if (!item) return;
+      if (item.type === 'offer') {
+        this.removeOfferComponentsFromRawCart(item.components || []);
+        return;
+      }
       if (item.required_addon_bundle_key) {
         const key = item.required_addon_bundle_key;
         this.rawCart = this.rawCart.filter((r) => r.required_addon_bundle_key !== key);
         return;
       }
       this.rawCart = this.rawCart.filter((r) => r.cartItemId !== item.cartItemId);
+    },
+    removeOfferComponentsFromRawCart(components) {
+      const remaining = components.map((c) => ({
+        product_id: Number(c.product_id),
+        size: c.size || null,
+        from_fridge: !!c.from_fridge,
+        quantity: Number(c.quantity) || 0,
+      }));
+
+      this.rawCart = this.rawCart
+        .map((raw) => {
+          if (raw.type === 'offer' || raw.required_addon_bundle_key) return raw;
+          const match = remaining.find((c) => (
+            Number(c.product_id) === Number(raw.product_id)
+            && (c.size || null) === (raw.size || null)
+            && !!c.from_fridge === !!raw.from_fridge
+            && c.quantity > 0
+          ));
+          if (!match) return raw;
+          const take = Math.min(Number(raw.quantity) || 0, match.quantity);
+          match.quantity -= take;
+          const nextQty = (Number(raw.quantity) || 0) - take;
+          if (nextQty <= 0) return null;
+          return { ...raw, quantity: nextQty };
+        })
+        .filter(Boolean);
     },
     updateQuantity(index, change) {
       const item = this.cart[index];

@@ -22,6 +22,21 @@ class OfferMatchingService
         $applied = [];
 
         foreach ($sortedOffers as $offer) {
+            if (($offer['kind'] ?? Offer::KIND_BUNDLE) === Offer::KIND_UNIT_PRICE) {
+                $match = $this->tryMatchUnitPriceOffer($offer, $units);
+                if ($match === null) {
+                    continue;
+                }
+
+                foreach ($match['used_keys'] as $key) {
+                    unset($units[$key]);
+                }
+
+                $applied[] = $this->buildAppliedUnitPriceBundle($offer, $match['units']);
+
+                continue;
+            }
+
             while (true) {
                 $match = $this->tryMatchOffer($offer, $units);
                 if ($match === null) {
@@ -54,7 +69,7 @@ class OfferMatchingService
     {
         $offers = Offer::query()
             ->active()
-            ->with(['rules.products'])
+            ->with(['rules.products', 'unitPrices'])
             ->get()
             ->keyBy('id');
 
@@ -118,6 +133,10 @@ class OfferMatchingService
         $offer = $offers->get($offerId);
         if (! $offer) {
             throw new InvalidArgumentException('عرض غير موجود أو غير نشط.');
+        }
+
+        if ($offer->isUnitPrice()) {
+            return $this->validateUnitPriceOfferLine($item, $offer, $products);
         }
 
         $components = $item['components'] ?? [];
@@ -202,6 +221,153 @@ class OfferMatchingService
             'line_total' => $lineTotal,
             'order_items' => $orderItems,
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     * @param  Collection<int, Product>  $products
+     * @return array{line_total: float, order_items: array<int, array<string, mixed>>}
+     */
+    private function validateUnitPriceOfferLine(array $item, Offer $offer, Collection $products): array
+    {
+        $components = $item['components'] ?? [];
+        if (! is_array($components) || $components === []) {
+            throw new InvalidArgumentException('بيانات العرض غير مكتملة.');
+        }
+
+        $offerArray = $offer->toCashierArray();
+        $minQuantity = max(2, (int) ($offer->min_quantity ?? 2));
+        $bundleQty = max(1, (int) ($item['quantity'] ?? 1));
+        $totalUnits = 0;
+        $orderItems = [];
+        $expectedLineTotal = 0.0;
+        $bundleKey = (string) Str::uuid();
+
+        foreach ($components as $component) {
+            $productId = (int) ($component['product_id'] ?? 0);
+            $product = $products->get($productId);
+            if (! $product) {
+                throw new InvalidArgumentException('منتج في العرض غير صالح.');
+            }
+
+            $size = $component['size'] ?? null;
+            $unit = [
+                'product_id' => $productId,
+                'category_id' => $product->category_id,
+                'size' => $size,
+            ];
+
+            $offerUnitPrice = $this->lookupUnitPrice($offerArray, $unit);
+            if ($offerUnitPrice === null) {
+                throw new InvalidArgumentException('منتج/حجم غير مشمول في العرض: '.$offer->name);
+            }
+
+            $qty = (int) ($component['quantity'] ?? 1) * $bundleQty;
+            if ($qty < 1) {
+                throw new InvalidArgumentException('كمية غير صالحة في العرض.');
+            }
+
+            $totalUnits += $qty;
+            $linePart = round($offerUnitPrice * $qty, 2);
+            $expectedLineTotal += $linePart;
+
+            $orderItems[] = [
+                'product_id' => $productId,
+                'product_name' => ($component['product_name'] ?? $product->name).' (عرض: '.$offer->name.')',
+                'quantity' => $qty,
+                'price' => $offerUnitPrice,
+                'size' => $size,
+                'from_fridge' => ! empty($component['from_fridge']),
+                'offer_id' => $offer->id,
+                'offer_bundle_key' => $bundleKey,
+                'original_unit_price' => round((float) ($component['unit_price'] ?? 0), 2),
+            ];
+        }
+
+        if ($totalUnits < $minQuantity) {
+            throw new InvalidArgumentException('الكمية أقل من الحد الأدنى للعرض: '.$offer->name);
+        }
+
+        $expectedLineTotal = round($expectedLineTotal, 2);
+        // Client sends price as the offer line total (quantity of the offer line is usually 1).
+        $sentOfferPrice = round((float) ($item['price'] ?? 0), 2);
+        $expectedOfferPrice = round($expectedLineTotal / $bundleQty, 2);
+        if (abs($expectedOfferPrice - $sentOfferPrice) > 0.02) {
+            throw new InvalidArgumentException('سعر العرض غير صحيح.');
+        }
+
+        return [
+            'line_total' => $expectedLineTotal,
+            'order_items' => $orderItems,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $offer
+     * @param  array<string, array<string, mixed>>  $units
+     * @return array{units: array<int, array<string, mixed>>, used_keys: array<int, string>}|null
+     */
+    private function tryMatchUnitPriceOffer(array $offer, array $units): ?array
+    {
+        $minQuantity = max(2, (int) ($offer['min_quantity'] ?? 2));
+        $matched = [];
+        $usedKeys = [];
+
+        foreach ($units as $key => $unit) {
+            if ($this->lookupUnitPrice($offer, $unit) === null) {
+                continue;
+            }
+            $matched[] = $unit;
+            $usedKeys[] = $key;
+        }
+
+        if (count($matched) < $minQuantity) {
+            return null;
+        }
+
+        return [
+            'units' => $matched,
+            'used_keys' => $usedKeys,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $offer
+     * @param  array<string, mixed>  $unit
+     */
+    private function lookupUnitPrice(array $offer, array $unit): ?float
+    {
+        $unitPrices = $offer['unit_prices'] ?? [];
+        $categoryId = $offer['category_id'] ?? null;
+        $size = $this->normalizeSizeKey($unit['size'] ?? null);
+        $productId = (int) ($unit['product_id'] ?? 0);
+
+        // Product-specific prices take precedence over category prices.
+        foreach ($unitPrices as $row) {
+            if ((int) ($row['product_id'] ?? 0) !== $productId || $productId === 0) {
+                continue;
+            }
+            if ($this->normalizeSizeKey($row['size'] ?? null) !== $size) {
+                continue;
+            }
+
+            return round((float) $row['unit_price'], 2);
+        }
+
+        if (! empty($categoryId) && (int) ($unit['category_id'] ?? 0) === (int) $categoryId) {
+            foreach ($unitPrices as $row) {
+                if (! empty($row['product_id'])) {
+                    continue;
+                }
+                if ($this->normalizeSizeKey($row['size'] ?? null) !== $size) {
+                    continue;
+                }
+
+                return round((float) $row['unit_price'], 2);
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -437,6 +603,58 @@ class OfferMatchingService
         ];
     }
 
+    /**
+     * @param  array<string, mixed>  $offer
+     * @param  array<int, array<string, mixed>>  $units
+     * @return array<string, mixed>
+     */
+    private function buildAppliedUnitPriceBundle(array $offer, array $units): array
+    {
+        $grouped = [];
+        $offerTotal = 0.0;
+        $originalTotal = 0.0;
+
+        foreach ($units as $unit) {
+            $offerUnitPrice = $this->lookupUnitPrice($offer, $unit);
+            if ($offerUnitPrice === null) {
+                continue;
+            }
+
+            $key = $unit['product_id'].'|'.($unit['size'] ?? '').'|'.(! empty($unit['from_fridge']) ? '1' : '0');
+            if (! isset($grouped[$key])) {
+                $grouped[$key] = [
+                    'product_id' => $unit['product_id'],
+                    'product_name' => $unit['name'],
+                    'size' => $unit['size'] ?? null,
+                    'quantity' => 0,
+                    'unit_price' => $unit['price'],
+                    'offer_unit_price' => $offerUnitPrice,
+                    'from_fridge' => ! empty($unit['from_fridge']),
+                ];
+            }
+            $grouped[$key]['quantity']++;
+            $offerTotal += $offerUnitPrice;
+            $originalTotal += (float) $unit['price'];
+        }
+
+        $components = array_values($grouped);
+        $offerTotal = round($offerTotal, 2);
+        $originalTotal = round($originalTotal, 2);
+
+        return [
+            'cartItemId' => 'offer-'.$offer['id'].'-'.Str::uuid()->toString(),
+            'type' => 'offer',
+            'offer_kind' => Offer::KIND_UNIT_PRICE,
+            'offer_id' => $offer['id'],
+            'name' => $offer['name'],
+            'price' => $offerTotal,
+            'quantity' => 1,
+            'original_total' => $originalTotal,
+            'savings' => round(max(0, $originalTotal - $offerTotal), 2),
+            'components' => $components,
+        ];
+    }
+
     private function sizeMatches(mixed $actual, mixed $required): bool
     {
         $need = is_string($required) ? trim($required) : (string) ($required ?? '');
@@ -447,5 +665,14 @@ class OfferMatchingService
         $got = is_string($actual) ? trim($actual) : (string) ($actual ?? '');
 
         return $got === $need;
+    }
+
+    private function normalizeSizeKey(mixed $size): string
+    {
+        if ($size === null || $size === '' || $size === false) {
+            return '';
+        }
+
+        return trim((string) $size);
     }
 }
