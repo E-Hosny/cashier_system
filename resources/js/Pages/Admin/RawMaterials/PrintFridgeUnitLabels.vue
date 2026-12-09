@@ -116,6 +116,11 @@ export default {
 
 <style>
 @media print {
+  @page {
+    size: 38mm 25mm;
+    margin: 0;
+  }
+
   .unit-labels-page > *:not(.unit-sticker) {
     display: none !important;
   }
@@ -125,13 +130,55 @@ export default {
     position: relative !important;
     top: auto !important;
     left: auto !important;
+    right: auto !important;
+    width: 38mm !important;
+    height: 25mm !important;
+    max-width: 38mm !important;
+    max-height: 25mm !important;
+    min-width: 38mm !important;
+    min-height: 25mm !important;
+    padding: 0.8mm 1.2mm !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 0.3mm !important;
     page-break-after: always !important;
     break-after: page !important;
+    page-break-inside: avoid !important;
   }
 
   .unit-labels-page .unit-sticker:last-child {
     page-break-after: auto !important;
     break-after: auto !important;
+  }
+
+  .unit-labels-page .unit-sticker .sticker-title {
+    font-size: 6.5pt !important;
+    line-height: 1.05 !important;
+    max-width: 100% !important;
+  }
+
+  .unit-labels-page .unit-sticker .sticker-barcode-wrap {
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    min-height: 0 !important;
+  }
+
+  .unit-labels-page .unit-sticker .sticker-barcode,
+  .unit-labels-page .unit-sticker svg {
+    width: 100% !important;
+    max-width: 34mm !important;
+    max-height: 10mm !important;
+    height: auto !important;
+  }
+
+  .unit-labels-page .unit-sticker .sticker-code-text,
+  .unit-labels-page .unit-sticker .sticker-meta {
+    font-size: 5.5pt !important;
+    line-height: 1 !important;
   }
 }
 </style>

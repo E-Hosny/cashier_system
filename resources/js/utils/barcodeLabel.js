@@ -38,14 +38,14 @@ export function renderPrintBarcode(el, code) {
         JsBarcode(el, code, {
             format: 'CODE128',
             width: 1,
-            height: 32,
+            height: 28,
             displayValue: false,
-            margin: 6,
+            margin: 4,
         });
         el.setAttribute('preserveAspectRatio', 'xMidYMid meet');
         el.style.width = '100%';
         el.style.height = 'auto';
-        el.style.maxHeight = '12mm';
+        el.style.maxHeight = '10mm';
     } catch (e) {
         console.error(e);
     }

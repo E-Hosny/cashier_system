@@ -100,9 +100,9 @@
     .sticker-barcode,
     .label-print-area svg {
         width: 100% !important;
-        max-width: 35mm !important;
+        max-width: 34mm !important;
         height: auto !important;
-        max-height: 12mm !important;
+        max-height: 10mm !important;
         display: block !important;
     }
 
