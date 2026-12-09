@@ -112,11 +112,11 @@
     .sticker-barcode,
     .label-print-area svg.sticker-barcode,
     .label-print-area .sticker-barcode-wrap > svg {
-        /* عرض ثابت للتوسيط — الارتفاع auto حتى لا تتشوه خطوط الباركود */
-        width: 30mm !important;
-        max-width: 30mm !important;
+        /* أكبر للمسح مع بقاء التوسيط داخل 38×25 */
+        width: 34mm !important;
+        max-width: 34mm !important;
         height: auto !important;
-        max-height: 8mm !important;
+        max-height: 12mm !important;
         display: block !important;
         margin: 0 auto !important;
         flex: 0 0 auto !important;
