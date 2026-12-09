@@ -248,6 +248,7 @@ function startGame() {
           engine?.pauseMusic();
         },
         onGameOver: (stats) => {
+          // بيتنادى بعد تأخير بسيط من الـ engine عشان تأثير الاصطدام يتشاف
           engine?.stopMusic();
           overStats.value = stats;
           submitRun(stats);

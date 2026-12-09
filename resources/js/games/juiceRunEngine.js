@@ -242,10 +242,34 @@ export function createJuiceRunGame(canvas, options = {}) {
     onScore({ score: 0, combo: 0, highestReward: null });
   }
 
-  function floatText(x, y, text, color = BRAND.yellow) {
+  function floatText(x, y, text, color = BRAND.yellow, opts = {}) {
+    const life = opts.life ?? 0.85;
     state.floatTexts.push({
-      x, y, text, color, life: 0.85, max: 0.85, vy: -50,
+      x,
+      y,
+      text,
+      color,
+      life,
+      max: life,
+      vy: opts.vy ?? -50,
+      size: opts.size ?? 16,
+      bold: opts.bold !== false,
     });
+  }
+
+  function isMobileClient() {
+    return window.matchMedia('(max-width: 768px)').matches
+      || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+  }
+
+  function vibrateCrash() {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([50, 40, 70, 40, 120, 30, 160]);
+      }
+    } catch (_) {
+      // ignore
+    }
   }
 
   function jump() {
@@ -388,39 +412,62 @@ export function createJuiceRunGame(canvas, options = {}) {
     checkRewards();
   }
 
-  function playCrashSound() {
-    // صوت خسارة أوضح وأثقل من مؤثرات الجمع/القفز
-    playBeep(95, 0.42, 'sawtooth', 0.14);
-    setTimeout(() => playBeep(70, 0.35, 'square', 0.11), 55);
-    setTimeout(() => playBeep(180, 0.22, 'sawtooth', 0.09), 120);
-    setTimeout(() => playBeep(55, 0.5, 'triangle', 0.08), 180);
+  function playCrashSound(mobileBoost = false) {
+    // صوت خسارة أقوى — وعلى الموبايل أعلى لأن السماعات أضعف
+    const m = mobileBoost ? 1.7 : 1.25;
+    playBeep(90, 0.5, 'sawtooth', 0.18 * m);
+    setTimeout(() => playBeep(60, 0.42, 'square', 0.15 * m), 40);
+    setTimeout(() => playBeep(140, 0.28, 'sawtooth', 0.13 * m), 95);
+    setTimeout(() => playBeep(48, 0.55, 'triangle', 0.12 * m), 150);
+    setTimeout(() => playBeep(220, 0.2, 'square', 0.1 * m), 230);
+    setTimeout(() => playBeep(40, 0.45, 'sawtooth', 0.09 * m), 310);
   }
 
   function die() {
     if (!state.alive) return;
     state.alive = false;
-    state.shake = 30;
-    state.hitFlash = 0.85;
-    playCrashSound();
+    const mobile = isMobileClient();
+    state.shake = mobile ? 42 : 34;
+    state.hitFlash = mobile ? 1.35 : 1.05;
+    state.flash = 0.35; // ومضة صفراء قصيرة مع الأحمر
+    stopMusic();
+    playCrashSound(mobile);
+    vibrateCrash();
+
     const px = state.player.x;
     const py = state.player.y - 30;
-    burst(px, py, BRAND.danger, 36);
-    burst(px, py - 10, '#FF8A8A', 18);
-    burst(px, py + 8, '#111111', 10);
-    floatText(px, py - 55, 'اصطدمت!', BRAND.danger);
-    onGameOver({
-      score: state.score,
-      highestReward: state.highestReward,
-      unlocked: [...state.unlockedRewardIds].map((id) => rewards.find((r) => r.id === id)).filter(Boolean),
+    burst(px, py, BRAND.danger, mobile ? 52 : 40);
+    burst(px, py - 12, '#FF8A8A', mobile ? 28 : 20);
+    burst(px, py + 10, '#111111', mobile ? 16 : 12);
+    burst(px, py - 4, '#FFFFFF', mobile ? 14 : 10);
+    floatText(px, py - 70, 'اصطدمت!', '#FFE4E4', {
+      life: mobile ? 1.4 : 1.15,
+      size: mobile ? 28 : 24,
+      vy: -35,
     });
+    floatText(px, py - 42, 'انتهت الجولة', BRAND.danger, {
+      life: mobile ? 1.25 : 1.0,
+      size: mobile ? 18 : 16,
+      vy: -22,
+    });
+
+    // تأخير ظهور شاشة النتيجة عشان تأثير الخسارة يتشاف (خصوصاً على الموبايل)
+    const delayMs = mobile ? 950 : 700;
+    setTimeout(() => {
+      onGameOver({
+        score: state.score,
+        highestReward: state.highestReward,
+        unlocked: [...state.unlockedRewardIds].map((id) => rewards.find((r) => r.id === id)).filter(Boolean),
+      });
+    }, delayMs);
   }
 
   function update(dt) {
     if (!state.alive) {
-      // اهتزاز ووميض أحمر يفضلوا ظاهرين شوية بعد الخسارة
-      state.shake = Math.max(0, state.shake - dt * 18);
-      state.flash = Math.max(0, state.flash - dt);
-      state.hitFlash = Math.max(0, state.hitFlash - dt * 0.9);
+      // اهتزاز ووميض يفضلوا ظاهرين أوضح بعد الخسارة
+      state.shake = Math.max(0, state.shake - dt * 14);
+      state.flash = Math.max(0, state.flash - dt * 1.4);
+      state.hitFlash = Math.max(0, state.hitFlash - dt * 0.7);
       updateFx(dt);
       return;
     }
@@ -838,10 +885,19 @@ export function createJuiceRunGame(canvas, options = {}) {
     for (const t of state.floatTexts) {
       ctx2d.globalAlpha = clamp(t.life / t.max, 0, 1);
       ctx2d.fillStyle = t.color;
-      ctx2d.font = 'bold 16px Cairo, Tahoma, sans-serif';
-      ctx2d.fillText(t.text, t.x - 10, t.y);
+      const size = t.size || 16;
+      ctx2d.font = `${t.bold === false ? '600' : '900'} ${size}px Cairo, Tahoma, sans-serif`;
+      ctx2d.textAlign = 'center';
+      ctx2d.textBaseline = 'middle';
+      // حد أسود خفيف عشان النص يبان على الموبايل
+      ctx2d.lineWidth = Math.max(2, size / 10);
+      ctx2d.strokeStyle = 'rgba(0,0,0,0.55)';
+      ctx2d.strokeText(t.text, t.x, t.y);
+      ctx2d.fillText(t.text, t.x, t.y);
     }
     ctx2d.globalAlpha = 1;
+    ctx2d.textAlign = 'left';
+    ctx2d.textBaseline = 'alphabetic';
   }
 
   function drawHudText(text, x, y, align = 'left') {
@@ -954,11 +1010,16 @@ export function createJuiceRunGame(canvas, options = {}) {
       ctx2d.fillRect(0, 0, state.w, state.h);
     }
     if (state.hitFlash > 0) {
-      const a = Math.min(0.55, 0.62 * state.hitFlash);
-      ctx2d.fillStyle = `rgba(255,40,40,${a})`;
+      const a = Math.min(0.72, 0.78 * state.hitFlash);
+      ctx2d.fillStyle = `rgba(255,20,20,${a})`;
       ctx2d.fillRect(0, 0, state.w, state.h);
-      ctx2d.fillStyle = `rgba(0,0,0,${0.18 * state.hitFlash})`;
+      ctx2d.fillStyle = `rgba(0,0,0,${0.28 * state.hitFlash})`;
       ctx2d.fillRect(0, 0, state.w, state.h);
+      // نبضة بيضا في أول لحظة الاصطدام
+      if (state.hitFlash > 0.95) {
+        ctx2d.fillStyle = `rgba(255,255,255,${0.35 * (state.hitFlash - 0.95) * 8})`;
+        ctx2d.fillRect(0, 0, state.w, state.h);
+      }
     }
   }
 
