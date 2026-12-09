@@ -37,7 +37,8 @@
           </li>
         </ul>
         <div class="howto">
-          <span>🕹️ المس الشاشة أو اضغط مسافة للقفز</span>
+          <span>🕹️ ضغطة واحدة = قفزة عادية</span>
+          <span>🚀 ضغطتين ورا بعض = قفزة عالية</span>
           <span>🥤 اجمع الأكواب — الكوب الذهبي = نقاط أكثر</span>
           <span>🚧 ابعد عن الصناديق والعقبات</span>
         </div>
@@ -53,8 +54,11 @@
         <div v-if="countdown !== null" class="countdown">{{ countdown }}</div>
       </div>
       <div class="play-controls">
-        <button type="button" class="btn-jump" @pointerdown.prevent="jump">اقفز</button>
-        <p class="hint">لمس اللعبة أو الزر للقفز · قفزة مزدوجة في الهواء</p>
+        <button type="button" class="btn-jump" @pointerdown.prevent="jump">
+          <span class="btn-jump-title">اقفز</span>
+          <span class="btn-jump-sub">ضغطة = قفزة · ضغطتين = قفزة عالية</span>
+        </button>
+        <p class="hint">ضغطة واحدة قفزة عادية · ضغطتين ورا بعض قفزة عالية</p>
       </div>
     </section>
 
@@ -539,9 +543,7 @@ h1 {
   width: 100%;
   border: 0;
   border-radius: 18px;
-  padding: 16px;
-  font-size: 1.2rem;
-  font-weight: 900;
+  padding: 14px 16px;
   font-family: inherit;
   background: linear-gradient(180deg, #2aa34a, var(--green-dark));
   color: var(--yellow);
@@ -549,6 +551,22 @@ h1 {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
   user-select: none;
+  line-height: 1.25;
+}
+
+.btn-jump-title {
+  display: block;
+  font-size: 1.35rem;
+  font-weight: 900;
+}
+
+.btn-jump-sub {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #fff8e7;
+  opacity: 0.95;
 }
 
 .btn-jump:active {
@@ -619,10 +637,17 @@ h1 {
 
   .btn-jump {
     display: block;
-    padding: 18px 16px;
-    min-height: 64px;
-    font-size: 1.35rem;
+    padding: 14px 16px;
+    min-height: 68px;
     border-radius: 18px;
+  }
+
+  .btn-jump-title {
+    font-size: 1.4rem;
+  }
+
+  .btn-jump-sub {
+    font-size: 0.74rem;
   }
 
   .hint {

@@ -177,12 +177,17 @@ export function createJuiceRunGame(canvas, options = {}) {
     ensureAudio();
     const p = state.player;
     if (p.jumpsLeft <= 0) return;
-    p.vy = p.onGround ? -640 : -540;
+    // ضغطة = قفزة عادية من الأرض، ضغطتين = قفزة عالية في الهواء
+    const fromGround = p.onGround;
+    p.vy = fromGround ? -580 : -760;
     p.onGround = false;
     p.jumpsLeft -= 1;
-    p.squish = 1.18;
-    beep(audioCtx, p.jumpsLeft === 1 ? 440 : 560, 0.07, 'triangle', 0.05);
-    burst(p.x, p.y, BRAND.yellow, 8);
+    p.squish = fromGround ? 1.16 : 1.24;
+    beep(audioCtx, fromGround ? 440 : 620, 0.07, 'triangle', fromGround ? 0.05 : 0.06);
+    burst(p.x, p.y, BRAND.yellow, fromGround ? 8 : 12);
+    if (!fromGround) {
+      floatText(p.x, p.y - 70, 'قفزة عالية!', BRAND.yellow);
+    }
   }
 
   function burst(x, y, color, n = 10) {
