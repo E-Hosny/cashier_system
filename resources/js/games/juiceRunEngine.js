@@ -89,8 +89,18 @@ export function createJuiceRunGame(canvas, options = {}) {
 
   function resize() {
     const parent = canvas.parentElement;
-    const cssW = parent?.clientWidth || window.innerWidth;
-    const cssH = Math.min(window.innerHeight * 0.72, Math.max(380, parent?.clientHeight || 500));
+    const cssW = Math.max(1, parent?.clientWidth || window.innerWidth);
+    // Prefer the stage box height (mobile full-screen layout), else fall back.
+    const parentH = parent?.clientHeight || 0;
+    const isMobile = window.matchMedia('(max-width: 768px)').matches;
+    let cssH;
+    if (parentH > 120) {
+      cssH = parentH;
+    } else if (isMobile) {
+      cssH = Math.max(280, Math.floor(window.innerHeight * 0.62));
+    } else {
+      cssH = Math.min(window.innerHeight * 0.72, Math.max(380, 500));
+    }
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.style.width = `${cssW}px`;
     canvas.style.height = `${cssH}px`;

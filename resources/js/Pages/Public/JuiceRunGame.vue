@@ -1,5 +1,5 @@
 <template>
-  <div class="game-shell" dir="rtl">
+  <div class="game-shell" :class="{ 'is-playing': screen === 'play' }" dir="rtl">
     <Head :title="game?.title || 'تحدي أكواب عم حسني'" />
     <div class="ambient" />
 
@@ -52,8 +52,10 @@
         <canvas ref="canvasRef" />
         <div v-if="countdown !== null" class="countdown">{{ countdown }}</div>
       </div>
-      <button type="button" class="btn-jump" @pointerdown.prevent="jump">اقفز</button>
-      <p class="hint">لمس سريع للقفز · قفزة مزدوجة متاحة في الهواء</p>
+      <div class="play-controls">
+        <button type="button" class="btn-jump" @pointerdown.prevent="jump">اقفز</button>
+        <p class="hint">لمس اللعبة أو الزر للقفز · قفزة مزدوجة في الهواء</p>
+      </div>
     </section>
 
     <!-- Reward toast / modal -->
@@ -210,36 +212,40 @@ function startGame() {
   sessionCode.value = makeSessionCode();
   screen.value = 'play';
   clearCountdown();
+  // Double rAF so flex layout has real stage height before canvas resize.
   requestAnimationFrame(() => {
-    if (!canvasRef.value) return;
-    engine?.destroy();
-    engine = createJuiceRunGame(canvasRef.value, {
-      rewards: props.game?.rewards || [],
-      onReward: (reward, score) => {
-        lastRewardScore.value = score;
-        rewardPopup.value = reward;
-      },
-      onGameOver: (stats) => {
-        overStats.value = stats;
-        submitRun(stats);
-      },
-    });
-    engine.prepare();
-    let n = 3;
-    countdown.value = n;
-    countdownTimer = setInterval(() => {
-      n -= 1;
-      if (n <= 0) {
-        clearCountdown();
-        countdown.value = 'انطلق!';
-        setTimeout(() => {
-          countdown.value = null;
-          engine?.start();
-        }, 350);
-        return;
-      }
+    requestAnimationFrame(() => {
+      if (!canvasRef.value) return;
+      engine?.destroy();
+      engine = createJuiceRunGame(canvasRef.value, {
+        rewards: props.game?.rewards || [],
+        onReward: (reward, score) => {
+          lastRewardScore.value = score;
+          rewardPopup.value = reward;
+        },
+        onGameOver: (stats) => {
+          overStats.value = stats;
+          submitRun(stats);
+        },
+      });
+      engine.prepare();
+      engine.resize?.();
+      let n = 3;
       countdown.value = n;
-    }, 700);
+      countdownTimer = setInterval(() => {
+        n -= 1;
+        if (n <= 0) {
+          clearCountdown();
+          countdown.value = 'انطلق!';
+          setTimeout(() => {
+            countdown.value = null;
+            engine?.start();
+          }, 350);
+          return;
+        }
+        countdown.value = n;
+      }, 700);
+    });
   });
 }
 
@@ -294,6 +300,7 @@ onBeforeUnmount(() => {
   --black: #070a08;
   --cream: #fff8e7;
   min-height: 100vh;
+  min-height: 100dvh;
   background:
     radial-gradient(900px 480px at 90% -5%, #f5d54755, transparent 55%),
     radial-gradient(700px 420px at 5% 100%, #0a3d1c, transparent 50%),
@@ -506,42 +513,116 @@ h1 {
   box-shadow: 0 0 0 4px #1f8a3d66, 0 20px 50px #000000aa;
   background: #000;
   min-height: 360px;
+  position: relative;
 }
 
 .stage canvas {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
   touch-action: none;
+}
+
+.play-controls {
+  margin-top: 12px;
 }
 
 .btn-jump {
   display: none;
   width: 100%;
-  margin-top: 12px;
   border: 0;
   border-radius: 18px;
   padding: 16px;
   font-size: 1.2rem;
   font-weight: 900;
   font-family: inherit;
-  background: var(--green);
+  background: linear-gradient(180deg, #2aa34a, var(--green-dark));
   color: var(--yellow);
-  box-shadow: 0 8px 24px #1f8a3d66;
+  box-shadow: 0 8px 24px #1f8a3d66, inset 0 1px 0 #ffffff33;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  user-select: none;
 }
 
-@media (max-width: 768px) {
-  .btn-jump {
-    display: block;
-  }
+.btn-jump:active {
+  transform: scale(0.98);
 }
 
 .hint {
   text-align: center;
   color: #e6f7ea;
   font-size: 0.85rem;
-  margin-top: 10px;
+  margin: 10px 0 0;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+@media (max-width: 768px) {
+  .game-shell.is-playing {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .game-shell.is-playing .topbar {
+    flex-shrink: 0;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .game-shell.is-playing .logo {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+  }
+
+  .game-shell.is-playing .brand-name {
+    font-size: 1rem;
+  }
+
+  .game-shell.is-playing .brand-tag {
+    font-size: 0.72rem;
+  }
+
+  .play-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    max-width: none;
+    width: 100%;
+    margin: 0;
+    padding: 0 8px calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .stage {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
+    border-radius: 16px;
+    box-shadow: 0 0 0 3px #1f8a3d66, 0 12px 28px #00000088;
+  }
+
+  .play-controls {
+    flex-shrink: 0;
+    margin-top: 10px;
+  }
+
+  .btn-jump {
+    display: block;
+    padding: 18px 16px;
+    min-height: 64px;
+    font-size: 1.35rem;
+    border-radius: 18px;
+  }
+
+  .hint {
+    margin-top: 6px;
+    font-size: 0.72rem;
+    opacity: 0.9;
+  }
 }
 
 .modal-backdrop {
