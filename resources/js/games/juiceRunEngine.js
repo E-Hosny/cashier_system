@@ -45,6 +45,9 @@ export function createJuiceRunGame(canvas, options = {}) {
 
   const ctx2d = canvas.getContext('2d');
   let audioCtx = null;
+  let musicEl = null;
+  let musicSource = null;
+  let musicGain = null;
   let raf = 0;
   let running = false;
   let lastTs = 0;
@@ -85,6 +88,73 @@ export function createJuiceRunGame(canvas, options = {}) {
       if (AC) audioCtx = new AC();
     }
     if (audioCtx?.state === 'suspended') audioCtx.resume();
+  }
+
+  function sfxGainBoost() {
+    // لو فيه موسيقى خلفية، زوّد مؤثرات اللعبة شوية عشان متتغطيش
+    return musicEl && !musicEl.paused ? 1.55 : 1;
+  }
+
+  function playBeep(freq, duration = 0.08, type = 'square', gain = 0.045) {
+    ensureAudio();
+    beep(audioCtx, freq, duration, type, gain * sfxGainBoost());
+  }
+
+  function stopMusic() {
+    if (musicEl) {
+      try {
+        musicEl.pause();
+        musicEl.removeAttribute('src');
+        musicEl.load();
+      } catch (_) {
+        // ignore
+      }
+    }
+    musicEl = null;
+    musicSource = null;
+    musicGain = null;
+  }
+
+  function pauseMusic() {
+    try {
+      musicEl?.pause();
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  function resumeMusic() {
+    if (!musicEl) return;
+    ensureAudio();
+    musicEl.play().catch(() => {});
+  }
+
+  function startMusic(url) {
+    stopMusic();
+    if (!url) return;
+    ensureAudio();
+    if (!audioCtx) return;
+
+    const el = new Audio(url);
+    el.loop = true;
+    el.preload = 'auto';
+    el.crossOrigin = 'anonymous';
+
+    try {
+      // نفس AudioContext بتاع مؤثرات الأكواب/القفز عشان الاتنين يشتغلوا مع بعض
+      musicSource = audioCtx.createMediaElementSource(el);
+      musicGain = audioCtx.createGain();
+      musicGain.gain.value = 0.26;
+      musicSource.connect(musicGain);
+      musicGain.connect(audioCtx.destination);
+      el.volume = 1;
+    } catch (_) {
+      // بعض المتصفحات تمنع MediaElementSource؛ نكمّل بصوت أهدى مباشرة
+      el.volume = 0.26;
+    }
+
+    musicEl = el;
+    el.play().catch(() => {});
   }
 
   function resize() {
@@ -178,7 +248,6 @@ export function createJuiceRunGame(canvas, options = {}) {
 
   function jump() {
     if (!running || !state.alive) return;
-    ensureAudio();
     const p = state.player;
     if (p.jumpsLeft <= 0) return;
     // ضغطة = قفزة عادية من الأرض، ضغطتين = قفزة عالية في الهواء
@@ -187,7 +256,7 @@ export function createJuiceRunGame(canvas, options = {}) {
     p.onGround = false;
     p.jumpsLeft -= 1;
     p.squish = fromGround ? 1.16 : 1.24;
-    beep(audioCtx, fromGround ? 440 : 620, 0.07, 'triangle', fromGround ? 0.05 : 0.06);
+    playBeep(fromGround ? 440 : 620, 0.07, 'triangle', fromGround ? 0.05 : 0.06);
     burst(p.x, p.y, BRAND.yellow, fromGround ? 8 : 12);
     if (!fromGround) {
       floatText(p.x, p.y - 70, 'قفزة عالية!', BRAND.yellow);
@@ -296,10 +365,9 @@ export function createJuiceRunGame(canvas, options = {}) {
       state.unlockedRewardIds.add(reward.id);
       state.highestReward = reward;
       state.flash = 0.45;
-      ensureAudio();
-      beep(audioCtx, 660, 0.1, 'sine', 0.06);
-      setTimeout(() => beep(audioCtx, 880, 0.12, 'sine', 0.06), 90);
-      setTimeout(() => beep(audioCtx, 1180, 0.18, 'sine', 0.07), 180);
+      playBeep(660, 0.1, 'sine', 0.06);
+      setTimeout(() => playBeep(880, 0.12, 'sine', 0.06), 90);
+      setTimeout(() => playBeep(1180, 0.18, 'sine', 0.07), 180);
       onReward(reward, state.score);
     }
   }
@@ -311,8 +379,7 @@ export function createJuiceRunGame(canvas, options = {}) {
     state.score += gain;
     state.combo += 1;
     state.comboTimer = 1.7;
-    ensureAudio();
-    beep(audioCtx, e.golden ? 980 : 760, 0.08, 'sine', 0.05);
+    playBeep(e.golden ? 980 : 760, 0.08, 'sine', 0.05);
     burst(e.x, e.drawY ?? e.y, e.golden ? BRAND.yellow : '#2ECC71', e.golden ? 18 : 11);
     floatText(e.x, (e.drawY ?? e.y) - 20, `+${gain}`, e.golden ? BRAND.yellow : '#B8F5C8');
     onScore({ score: state.score, combo: state.combo, highestReward: state.highestReward });
@@ -323,8 +390,7 @@ export function createJuiceRunGame(canvas, options = {}) {
     if (!state.alive) return;
     state.alive = false;
     state.shake = 16;
-    ensureAudio();
-    beep(audioCtx, 150, 0.28, 'sawtooth', 0.055);
+    playBeep(150, 0.28, 'sawtooth', 0.055);
     burst(state.player.x, state.player.y - 30, BRAND.danger, 22);
     onGameOver({
       score: state.score,
@@ -429,8 +495,7 @@ export function createJuiceRunGame(canvas, options = {}) {
             e.dead = true;
             state.magnetTimer = 5.5;
             state.flash = 0.2;
-            ensureAudio();
-            beep(audioCtx, 520, 0.1, 'triangle', 0.05);
+            playBeep(520, 0.1, 'triangle', 0.05);
             floatText(e.x, e.drawY - 10, 'مغناطيس!', BRAND.yellow);
             burst(e.x, e.drawY, BRAND.yellow, 14);
           }
@@ -921,6 +986,7 @@ export function createJuiceRunGame(canvas, options = {}) {
 
   function destroy() {
     stop();
+    stopMusic();
     window.removeEventListener('resize', resize);
   }
 
@@ -936,6 +1002,10 @@ export function createJuiceRunGame(canvas, options = {}) {
     destroy,
     jump,
     resize,
+    startMusic,
+    pauseMusic,
+    resumeMusic,
+    stopMusic,
     getScore: () => state.score,
   };
 }
