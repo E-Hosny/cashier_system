@@ -6,6 +6,7 @@ use App\Models\Concerns\BelongsToTenant;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Storage;
 
 class PromoGame extends Model
 {
@@ -17,6 +18,7 @@ class PromoGame extends Model
         'title',
         'subtitle',
         'rules_intro',
+        'music_path',
         'is_active',
         'starts_at',
         'ends_at',
@@ -69,6 +71,19 @@ class PromoGame extends Model
         return true;
     }
 
+    public function getMusicUrlAttribute(): ?string
+    {
+        if (! $this->music_path) {
+            return null;
+        }
+
+        if (! Storage::disk('public')->exists($this->music_path)) {
+            return null;
+        }
+
+        return asset('storage/'.$this->music_path);
+    }
+
     public function publicPayload(?string $logoUrl = null): array
     {
         return [
@@ -77,6 +92,7 @@ class PromoGame extends Model
             'title' => $this->title,
             'subtitle' => $this->subtitle,
             'rules_intro' => $this->rules_intro,
+            'music_url' => $this->music_url,
             'is_live' => $this->isLive(),
             'starts_at' => optional($this->starts_at)?->toIso8601String(),
             'ends_at' => optional($this->ends_at)?->toIso8601String(),

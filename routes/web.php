@@ -269,6 +269,8 @@ Route::middleware([
     Route::middleware(['permission:tenant.settings|offers.manage'])->prefix('admin/promo-game')->name('admin.promo-game.')->group(function () {
         Route::get('/', [AdminPromoGameController::class, 'edit'])->name('edit');
         Route::put('/', [AdminPromoGameController::class, 'update'])->name('update');
+        Route::post('/music', [AdminPromoGameController::class, 'uploadMusic'])->name('music.upload');
+        Route::delete('/music', [AdminPromoGameController::class, 'deleteMusic'])->name('music.destroy');
         Route::get('/scores', [AdminPromoGameController::class, 'scores'])->name('scores');
     });
 

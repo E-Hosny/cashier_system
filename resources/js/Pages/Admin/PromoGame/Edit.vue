@@ -64,6 +64,55 @@
             </div>
           </div>
 
+          <div class="rounded-xl border border-violet-200 bg-violet-50 p-4 space-y-3">
+            <div>
+              <h3 class="font-semibold text-violet-950">موسيقى أثناء اللعب</h3>
+              <p class="text-sm text-violet-900/80 mt-1">
+                مقطع صوتي يشتغل أثناء الجولة فقط. تقدر ترفعه، تستبدله، أو تحذفه في أي وقت.
+                الصيغ: mp3 / wav / ogg / m4a — حتى 12 ميجا.
+              </p>
+            </div>
+
+            <div v-if="musicUrl" class="space-y-2 rounded-lg border border-violet-200 bg-white p-3">
+              <p class="text-xs font-semibold text-violet-800">المقطع الحالي</p>
+              <audio :key="musicUrl" :src="musicUrl" controls class="w-full max-w-md" />
+              <button
+                type="button"
+                class="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                :disabled="musicBusy"
+                @click="removeMusic"
+              >
+                إزالة المقطع
+              </button>
+            </div>
+            <p v-else class="text-sm text-violet-800">لا يوجد مقطع مرفوع حالياً.</p>
+
+            <div class="flex flex-col gap-2 sm:flex-row sm:items-end">
+              <div class="flex-1 min-w-0">
+                <label class="mb-1 block text-xs font-medium text-violet-900">
+                  {{ musicUrl ? 'استبدال بمقطع جديد' : 'رفع مقطع جديد' }}
+                </label>
+                <input
+                  ref="musicInput"
+                  type="file"
+                  accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac"
+                  class="block w-full text-sm text-violet-950 file:mr-3 file:rounded-lg file:border-0 file:bg-violet-700 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-white"
+                  @change="onMusicPicked"
+                />
+              </div>
+              <button
+                type="button"
+                class="rounded-lg bg-violet-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 shrink-0"
+                :disabled="musicBusy || !musicFile"
+                @click="uploadMusic"
+              >
+                {{ musicBusy ? 'جاري الرفع...' : (musicUrl ? 'استبدال المقطع' : 'رفع المقطع') }}
+              </button>
+            </div>
+            <p v-if="musicFile" class="text-xs text-violet-800">الملف المختار: {{ musicFile.name }}</p>
+            <p v-if="musicError" class="text-sm font-semibold text-red-700">{{ musicError }}</p>
+          </div>
+
           <hr />
 
           <div class="flex items-center justify-between gap-3">
@@ -172,7 +221,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { Link, router, usePage } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 
@@ -183,6 +232,17 @@ const props = defineProps({
 const page = usePage();
 const flash = computed(() => page.props.flash || {});
 const submitting = ref(false);
+const musicInput = ref(null);
+const musicFile = ref(null);
+const musicBusy = ref(false);
+const musicError = ref('');
+const musicUrl = ref(props.game.music_url || null);
+watch(
+  () => props.game.music_url,
+  (url) => {
+    musicUrl.value = url || null;
+  }
+);
 const defaults = props.game.message_defaults || {
   win_title: 'مبروك من عم حسني!',
   win_message: 'كسبت اسم الجائزة',
@@ -268,6 +328,50 @@ function syncWinMessageFromPrize(reward) {
 function copyLink() {
   navigator.clipboard?.writeText(form.public_url);
   alert('تم نسخ اللينك');
+}
+
+function onMusicPicked(event) {
+  musicError.value = '';
+  musicFile.value = event?.target?.files?.[0] || null;
+}
+
+function uploadMusic() {
+  if (!musicFile.value) {
+    musicError.value = 'اختَر ملف صوتي أولاً.';
+    return;
+  }
+  musicBusy.value = true;
+  musicError.value = '';
+  router.post(route('admin.promo-game.music.upload'), {
+    music: musicFile.value,
+  }, {
+    forceFormData: true,
+    preserveScroll: true,
+    onError: (errors) => {
+      musicError.value = errors?.music || 'تعذر رفع الملف.';
+    },
+    onFinish: () => {
+      musicBusy.value = false;
+      musicFile.value = null;
+      if (musicInput.value) musicInput.value.value = '';
+      musicUrl.value = props.game.music_url || null;
+    },
+  });
+}
+
+function removeMusic() {
+  if (!confirm('إزالة مقطع الصوت من اللعبة؟')) return;
+  musicBusy.value = true;
+  musicError.value = '';
+  router.delete(route('admin.promo-game.music.destroy'), {
+    preserveScroll: true,
+    onFinish: () => {
+      musicBusy.value = false;
+      musicUrl.value = null;
+      musicFile.value = null;
+      if (musicInput.value) musicInput.value.value = '';
+    },
+  });
 }
 
 function submit() {

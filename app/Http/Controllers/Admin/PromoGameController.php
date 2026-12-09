@@ -12,6 +12,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -32,6 +33,8 @@ class PromoGameController extends Controller
                 'title' => $game->title,
                 'subtitle' => $game->subtitle,
                 'rules_intro' => $game->rules_intro,
+                'music_url' => $game->music_url,
+                'has_music' => filled($game->music_path),
                 'is_active' => $game->is_active,
                 'starts_at' => optional($game->starts_at)?->format('Y-m-d\TH:i'),
                 'ends_at' => optional($game->ends_at)?->format('Y-m-d\TH:i'),
@@ -125,6 +128,52 @@ class PromoGameController extends Controller
         });
 
         return back()->with('success', 'تم حفظ إعدادات اللعبة والجوائز.');
+    }
+
+    public function uploadMusic(Request $request): RedirectResponse
+    {
+        $this->abortUnlessCanManage();
+
+        $request->validate([
+            'music' => 'required|file|max:12288|mimes:mp3,wav,ogg,m4a,aac,mpeg,mpga,webm',
+        ], [
+            'music.required' => 'اختَر ملف صوتي أولاً.',
+            'music.max' => 'حجم الملف كبير (الحد الأقصى 12 ميجا).',
+            'music.mimes' => 'الصيغ المسموحة: mp3, wav, ogg, m4a, aac.',
+        ]);
+
+        $game = $this->resolveGame();
+        $file = $request->file('music');
+        $hadMusic = filled($game->music_path);
+
+        if ($game->music_path && Storage::disk('public')->exists($game->music_path)) {
+            Storage::disk('public')->delete($game->music_path);
+        }
+
+        $path = $file->store('promo-games/'.$game->id, 'public');
+        $game->update(['music_path' => $path]);
+
+        return back()->with(
+            'success',
+            $hadMusic
+                ? 'تم استبدال مقطع الصوت. هيشتغل أثناء اللعب فقط.'
+                : 'تم رفع مقطع الصوت. هيشتغل أثناء اللعب فقط.'
+        );
+    }
+
+    public function deleteMusic(): RedirectResponse
+    {
+        $this->abortUnlessCanManage();
+
+        $game = $this->resolveGame();
+
+        if ($game->music_path && Storage::disk('public')->exists($game->music_path)) {
+            Storage::disk('public')->delete($game->music_path);
+        }
+
+        $game->update(['music_path' => null]);
+
+        return back()->with('success', 'تم حذف مقطع الصوت.');
     }
 
     public function scores(Request $request): Response

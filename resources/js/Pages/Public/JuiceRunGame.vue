@@ -226,6 +226,44 @@ function clearCountdown() {
   countdown.value = null;
 }
 
+let bgMusic = null;
+
+function stopBackgroundMusic() {
+  if (!bgMusic) return;
+  try {
+    bgMusic.pause();
+    bgMusic.currentTime = 0;
+  } catch (_) {
+    // ignore
+  }
+  bgMusic = null;
+}
+
+function pauseBackgroundMusic() {
+  try {
+    bgMusic?.pause();
+  } catch (_) {
+    // ignore
+  }
+}
+
+function resumeBackgroundMusic() {
+  if (!bgMusic) return;
+  bgMusic.play().catch(() => {});
+}
+
+function startBackgroundMusic() {
+  stopBackgroundMusic();
+  const url = props.game?.music_url;
+  if (!url) return;
+  const audio = new Audio(url);
+  audio.loop = true;
+  audio.preload = 'auto';
+  audio.volume = 0.7;
+  bgMusic = audio;
+  audio.play().catch(() => {});
+}
+
 function startGame() {
   overStats.value = null;
   rewardPopup.value = null;
@@ -234,6 +272,7 @@ function startGame() {
   sessionCode.value = makeSessionCode();
   screen.value = 'play';
   clearCountdown();
+  stopBackgroundMusic();
   // Double rAF so flex layout has real stage height before canvas resize.
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
@@ -245,8 +284,10 @@ function startGame() {
           lastRewardScore.value = score;
           rewardPopup.value = reward;
           engine?.pause();
+          pauseBackgroundMusic();
         },
         onGameOver: (stats) => {
+          stopBackgroundMusic();
           overStats.value = stats;
           submitRun(stats);
         },
@@ -263,6 +304,7 @@ function startGame() {
           setTimeout(() => {
             countdown.value = null;
             engine?.start();
+            startBackgroundMusic();
           }, 350);
           return;
         }
@@ -280,6 +322,7 @@ function jump() {
 function continueAfterReward() {
   rewardPopup.value = null;
   engine?.resume();
+  resumeBackgroundMusic();
 }
 
 function restart() {
@@ -287,6 +330,7 @@ function restart() {
   rewardPopup.value = null;
   runMeta.value = null;
   scoreError.value = null;
+  stopBackgroundMusic();
   startGame();
 }
 
@@ -296,6 +340,7 @@ function backToRules() {
   runMeta.value = null;
   scoreError.value = null;
   clearCountdown();
+  stopBackgroundMusic();
   engine?.stop();
   screen.value = 'intro';
 }
@@ -314,6 +359,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
   clearCountdown();
+  stopBackgroundMusic();
   engine?.destroy();
 });
 </script>
