@@ -1,5 +1,5 @@
 <template>
-  <div class="sticker-print-page unit-labels-page container mx-auto p-6" dir="rtl">
+  <div class="sticker-print-page unit-labels-page mx-auto max-w-6xl p-6" dir="rtl">
     <div class="no-print flex flex-wrap justify-between items-center gap-4 mb-6">
       <a :href="route('admin.fridge.pull')" class="btn-gray">⬅️ العودة لسحب التلاجة</a>
       <button type="button" class="btn-primary" @click="doPrint">
@@ -35,13 +35,12 @@
       v-for="unit in units"
       :key="'print-' + unit.id"
       class="label-print-area print-only sticker-label unit-sticker"
-      dir="rtl"
     >
-      <h2 class="sticker-title">{{ shortName(unit.product_name) }}</h2>
+      <h2 class="sticker-title" dir="rtl">{{ shortName(unit.product_name) }}</h2>
       <div class="sticker-barcode-wrap" dir="ltr">
         <svg :ref="(el) => setPrintRef(unit.id, el)" class="sticker-barcode"></svg>
       </div>
-      <p class="sticker-code sticker-code-text">{{ shortName(unit.product_name) }}</p>
+      <p class="sticker-code sticker-code-text" dir="rtl">{{ shortName(unit.product_name) }}</p>
       <p class="sticker-qty sticker-meta">{{ unit.coded_at }}</p>
     </div>
   </div>

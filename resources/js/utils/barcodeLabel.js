@@ -29,8 +29,7 @@ export function renderPreviewBarcode(el, code) {
 
 /**
  * باركود للطباعة على استيكر 38×25mm
- * لا تُثبّت الارتفاع في CSS بعد الرسم — يُشوّه الخطوط ويفشل الماسح
- * margin أكبر = quiet zone يمنع قص أول الأعمدة على الطابعة الحرارية
+ * يُرسم بعرض ثابت ومتماثل (quiet zone على الجانبين) ثم يُوسَّط بـ CSS
  */
 export function renderPrintBarcode(el, code) {
     if (!el || !code) return;
@@ -38,20 +37,24 @@ export function renderPrintBarcode(el, code) {
         clearSvg(el);
         JsBarcode(el, code, {
             format: 'CODE128',
-            width: 1,
-            height: 28,
+            width: 1.2,
+            height: 26,
             displayValue: false,
-            margin: 10,
-            marginTop: 2,
-            marginBottom: 2,
+            margin: 8,
+            marginTop: 0,
+            marginBottom: 0,
         });
+        el.removeAttribute('width');
+        el.removeAttribute('height');
         el.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-        el.style.display = 'block';
-        el.style.width = 'auto';
-        el.style.maxWidth = '100%';
-        el.style.height = 'auto';
-        el.style.maxHeight = '10mm';
-        el.style.marginInline = 'auto';
+        el.style.cssText = [
+            'display:block',
+            'width:30mm',
+            'max-width:30mm',
+            'height:auto',
+            'max-height:8mm',
+            'margin:0 auto',
+        ].join(';');
     } catch (e) {
         console.error(e);
     }
