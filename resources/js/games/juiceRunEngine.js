@@ -200,26 +200,48 @@ export function createJuiceRunGame(canvas, options = {}) {
     }
   }
 
-  function spawnObstacle() {
+  function difficultyLevel() {
+    // يفضل يزيد تدريجياً مع المسافة والنقاط بدون سقف مبكر.
+    const byDist = state.distance / 22000;
+    const byScore = state.score / 1800;
+    return Math.min(3, byDist * 1.15 + byScore * 0.55);
+  }
+
+  function spawnObstacle(xOffset = 0) {
+    const diff = difficultyLevel();
     const roll = Math.random();
     let type = 'crate';
-    if (roll > 0.62) type = 'puddle';
-    if (roll > 0.82) type = 'scooter';
-    if (roll > 0.93) type = 'banana';
+    // مع الوقت: عقبات أصعب بتزيد نسبتها
+    if (roll > 0.58 - diff * 0.06) type = 'puddle';
+    if (roll > 0.78 - diff * 0.08) type = 'scooter';
+    if (roll > 0.9 - diff * 0.05) type = 'banana';
+    const grow = 1 + Math.min(0.28, diff * 0.1);
     const dims = {
-      crate: { w: 42, h: 42 },
-      puddle: { w: 78, h: 18 },
-      scooter: { w: 74, h: 44 },
+      crate: { w: 42 * grow, h: 42 * grow },
+      puddle: { w: 78 * grow, h: 18 },
+      scooter: { w: 74 * grow, h: 44 * grow },
       banana: { w: 46, h: 24 },
     }[type];
     state.entities.push({
       kind: 'obstacle',
       type,
-      x: state.w + 50,
+      x: state.w + 50 + xOffset,
       y: state.groundY,
       w: dims.w,
       h: dims.h,
     });
+  }
+
+  function spawnObstacleWave() {
+    spawnObstacle(0);
+    const diff = difficultyLevel();
+    // مجموعات عقبات كل ما الصعوبة تزيد
+    if (diff > 0.55 && Math.random() < 0.22 + diff * 0.12) {
+      spawnObstacle(rand(70, 110));
+    }
+    if (diff > 1.4 && Math.random() < 0.18 + (diff - 1.4) * 0.1) {
+      spawnObstacle(rand(145, 200));
+    }
   }
 
   function spawnCup(forceGolden = false) {
@@ -312,7 +334,11 @@ export function createJuiceRunGame(canvas, options = {}) {
 
     state.time += dt;
     state.distance += state.speed * dt;
-    state.speed = Math.min(640, 300 + state.distance * 0.014);
+    const diff = difficultyLevel();
+    // سرعة بتفضل تزيد لفترة أطول (سقف أعلى بكتير من قبل)
+    const speedFromDist = 300 + state.distance * 0.02;
+    const speedFromDiff = diff * 55;
+    state.speed = Math.min(1080, speedFromDist + speedFromDiff);
     state.bgOffset = (state.bgOffset + state.speed * dt * 0.28) % (state.w * 2);
     state.midOffset = (state.midOffset + state.speed * dt * 0.55) % (state.w * 2);
     state.comboTimer = Math.max(0, state.comboTimer - dt);
@@ -339,19 +365,21 @@ export function createJuiceRunGame(canvas, options = {}) {
     state.spawnTimer -= dt;
     state.cupTimer -= dt;
     state.powerTimer -= dt;
-    const gapScale = clamp(1.2 - state.distance / 14000, 0.5, 1.2);
+    // المسافات بين العقبات تضيق أكتر مع الوقت
+    const gapScale = clamp(1.18 - diff * 0.32, 0.26, 1.18);
     if (state.spawnTimer <= 0) {
-      spawnObstacle();
-      state.spawnTimer = rand(0.9, 1.5) * gapScale;
+      spawnObstacleWave();
+      state.spawnTimer = rand(0.75, 1.35) * gapScale;
     }
     if (state.cupTimer <= 0) {
       spawnCup();
-      if (Math.random() < 0.35) spawnCup(Math.random() < 0.2);
-      state.cupTimer = rand(0.4, 0.85) * gapScale;
+      if (Math.random() < 0.35 + diff * 0.08) spawnCup(Math.random() < 0.22 + diff * 0.05);
+      state.cupTimer = rand(0.35, 0.8) * Math.max(0.45, gapScale);
     }
     if (state.powerTimer <= 0) {
       spawnMagnet();
-      state.powerTimer = rand(8, 14);
+      // المغناطيس أقل شوية في المستويات العالية عشان الصعوبة
+      state.powerTimer = rand(9, 16) + diff * 1.5;
     }
 
     for (const cloud of state.clouds) {
@@ -756,16 +784,22 @@ export function createJuiceRunGame(canvas, options = {}) {
       ctx2d.fillText(label, state.w - tw, 39);
     }
 
-    // next reward hint
+    // next reward hint — وبعد آخر جائزة هدف سكور لا نهائي
     const next = rewards.find((r) => state.score < r.points_required);
+    let hint = null;
     if (next) {
-      const remain = next.points_required - state.score;
+      hint = `باقي ${next.points_required - state.score} لـ ${next.prize_name}`;
+    } else if (rewards.length) {
+      const step = 250;
+      const nextGoal = Math.ceil((state.score + 1) / step) * step;
+      hint = `لا نهائي · الهدف ${nextGoal}`;
+    }
+    if (hint) {
       ctx2d.font = 'bold 12px Cairo, Tahoma, sans-serif';
-      const text = `باقي ${remain} لـ ${next.prize_name}`;
-      const tw = ctx2d.measureText(text).width + 20;
+      const tw = ctx2d.measureText(hint).width + 20;
       drawRoundedRect(state.w - tw - 14, 60, tw, 28, 12, 'rgba(0,0,0,0.35)');
       ctx2d.fillStyle = '#E7F8EA';
-      ctx2d.fillText(text, state.w - tw - 4, 79);
+      ctx2d.fillText(hint, state.w - tw - 4, 79);
     }
   }
 
@@ -825,6 +859,19 @@ export function createJuiceRunGame(canvas, options = {}) {
     cancelAnimationFrame(raf);
   }
 
+  function pause() {
+    running = false;
+    cancelAnimationFrame(raf);
+  }
+
+  function resume() {
+    if (!state.alive) return;
+    running = true;
+    lastTs = 0;
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(frame);
+  }
+
   function destroy() {
     stop();
     window.removeEventListener('resize', resize);
@@ -837,6 +884,8 @@ export function createJuiceRunGame(canvas, options = {}) {
     prepare,
     start,
     stop,
+    pause,
+    resume,
     destroy,
     jump,
     resize,

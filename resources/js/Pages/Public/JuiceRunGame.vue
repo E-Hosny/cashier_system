@@ -59,7 +59,7 @@
     </section>
 
     <!-- Reward toast / modal -->
-    <div v-if="rewardPopup" class="modal-backdrop" @click="rewardPopup = null">
+    <div v-if="rewardPopup" class="modal-backdrop" @click="continueAfterReward">
       <div class="modal celebrate" @click.stop>
         <div class="confetti" aria-hidden="true">✨🎉✨</div>
         <img :src="logoSrc" alt="" class="logo-md" />
@@ -69,7 +69,7 @@
           {{ fillMessage(rewardPopup.win_message, rewardPopup, lastRewardScore) }}
         </p>
         <p class="muted">{{ fillMessage(rewardPopup.win_subtitle, rewardPopup, lastRewardScore) }}</p>
-        <button type="button" class="btn-play small" @click="rewardPopup = null">كمّل اللعب</button>
+        <button type="button" class="btn-play small" @click="continueAfterReward">كمّل اللعب</button>
       </div>
     </div>
 
@@ -222,6 +222,7 @@ function startGame() {
         onReward: (reward, score) => {
           lastRewardScore.value = score;
           rewardPopup.value = reward;
+          engine?.pause();
         },
         onGameOver: (stats) => {
           overStats.value = stats;
@@ -250,7 +251,13 @@ function startGame() {
 }
 
 function jump() {
+  if (rewardPopup.value) return;
   engine?.jump();
+}
+
+function continueAfterReward() {
+  rewardPopup.value = null;
+  engine?.resume();
 }
 
 function restart() {
