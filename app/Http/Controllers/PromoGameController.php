@@ -55,11 +55,18 @@ class PromoGameController extends Controller
         $data = $request->validate([
             'score' => ['required', 'integer', 'min:0', 'max:500000'],
             'session_code' => ['required', 'string', 'min:8', 'max:32'],
+            'device_id' => ['nullable', 'string', 'min:8', 'max:64'],
         ]);
 
         $score = (int) $data['score'];
         $sessionCode = Str::upper(preg_replace('/[^A-Za-z0-9]/', '', $data['session_code']));
         $sessionCode = Str::limit($sessionCode, 32, '');
+
+        $deviceId = Str::lower(preg_replace('/[^A-Za-z0-9\-_]/', '', (string) ($data['device_id'] ?? '')));
+        $deviceId = Str::limit($deviceId, 64, '');
+        if ($deviceId === '') {
+            $deviceId = null;
+        }
 
         $prize = $game->rewards
             ->filter(fn ($r) => $score >= (int) $r->points_required)
@@ -73,6 +80,7 @@ class PromoGameController extends Controller
         $run = PromoGameRun::create([
             'promo_game_id' => $game->id,
             'session_code' => $sessionCode,
+            'device_id' => $deviceId,
             'verify_code' => $verifyCode,
             'score' => $score,
             'prize_name' => $prize?->prize_name,
@@ -84,11 +92,17 @@ class PromoGameController extends Controller
             'played_at' => $playedAt,
         ]);
 
+        $deviceRuns = $deviceId
+            ? PromoGameRun::where('promo_game_id', $game->id)->where('device_id', $deviceId)->count()
+            : 1;
+
         return response()->json([
             'ok' => true,
             'run' => [
                 'id' => $run->id,
                 'session_code' => $run->session_code,
+                'device_id' => $run->device_id,
+                'device_runs' => $deviceRuns,
                 'verify_code' => $run->verify_code,
                 'score' => $run->score,
                 'is_winner' => $run->is_winner,

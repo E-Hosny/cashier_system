@@ -12,6 +12,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -146,27 +147,48 @@ class PromoGameController extends Controller
                 $q->where(function ($inner) use ($search) {
                     $inner->where('session_code', 'like', "%{$search}%")
                         ->orWhere('verify_code', 'like', "%{$search}%")
+                        ->orWhere('device_id', 'like', "%{$search}%")
                         ->orWhere('prize_name', 'like', "%{$search}%");
                 });
             })
             ->orderByDesc('played_at');
 
-        $runs = $query->paginate(30)->withQueryString()->through(fn (PromoGameRun $run) => [
-            'id' => $run->id,
-            'session_code' => $run->session_code,
-            'verify_code' => $run->verify_code,
-            'score' => (int) $run->score,
-            'prize_name' => $run->prize_name,
-            'prize_emoji' => $run->prize_emoji,
-            'is_winner' => (bool) $run->is_winner,
-            'played_at' => optional($run->played_at)?->timezone(config('app.timezone'))->format('Y-m-d H:i:s'),
-            'played_at_ar' => optional($run->played_at)?->timezone(config('app.timezone'))->format('d/m/Y h:i:s A'),
-            'ip' => $run->ip,
-        ]);
+        $deviceCounts = PromoGameRun::query()
+            ->where('promo_game_id', $game->id)
+            ->whereNotNull('device_id')
+            ->where('device_id', '!=', '')
+            ->selectRaw('device_id, COUNT(*) as device_runs')
+            ->groupBy('device_id')
+            ->pluck('device_runs', 'device_id');
+
+        $runs = $query->paginate(30)->withQueryString()->through(function (PromoGameRun $run) use ($deviceCounts) {
+            $deviceId = $run->device_id;
+
+            return [
+                'id' => $run->id,
+                'session_code' => $run->session_code,
+                'device_id' => $deviceId,
+                'device_short' => $deviceId ? Str::upper(Str::substr($deviceId, -8)) : null,
+                'device_runs' => $deviceId ? (int) ($deviceCounts[$deviceId] ?? 1) : null,
+                'verify_code' => $run->verify_code,
+                'score' => (int) $run->score,
+                'prize_name' => $run->prize_name,
+                'prize_emoji' => $run->prize_emoji,
+                'is_winner' => (bool) $run->is_winner,
+                'played_at' => optional($run->played_at)?->timezone(config('app.timezone'))->format('Y-m-d H:i:s'),
+                'played_at_ar' => optional($run->played_at)?->timezone(config('app.timezone'))->format('d/m/Y h:i:s A'),
+                'ip' => $run->ip,
+            ];
+        });
 
         $stats = [
             'total' => PromoGameRun::where('promo_game_id', $game->id)->count(),
             'winners' => PromoGameRun::where('promo_game_id', $game->id)->where('is_winner', true)->count(),
+            'devices' => PromoGameRun::where('promo_game_id', $game->id)
+                ->whereNotNull('device_id')
+                ->where('device_id', '!=', '')
+                ->distinct('device_id')
+                ->count('device_id'),
         ];
 
         return Inertia::render('Admin/PromoGame/Scores', [

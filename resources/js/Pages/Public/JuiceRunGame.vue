@@ -151,6 +151,7 @@ const lastRewardScore = ref(0);
 const overStats = ref(null);
 const countdown = ref(null);
 const sessionCode = ref(makeSessionCode());
+const deviceId = ref(ensureDeviceId());
 const runMeta = ref(null);
 const savingScore = ref(false);
 const scoreError = ref(null);
@@ -160,6 +161,20 @@ let countdownTimer = null;
 function makeSessionCode() {
   const part = () => Math.random().toString(36).slice(2, 6).toUpperCase();
   return `${part()}${part()}`.slice(0, 10);
+}
+
+function ensureDeviceId() {
+  const key = 'juice-run-device-id';
+  try {
+    let id = localStorage.getItem(key);
+    if (!id || id.length < 8) {
+      id = `d_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+      localStorage.setItem(key, id);
+    }
+    return id.slice(0, 64);
+  } catch {
+    return `d_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`.slice(0, 64);
+  }
 }
 
 function fillMessage(template, reward, score) {
@@ -182,11 +197,14 @@ async function submitRun(stats) {
   scoreError.value = null;
   savingScore.value = true;
   const code = ensureSessionCode();
+  const device = deviceId.value || ensureDeviceId();
+  deviceId.value = device;
   try {
     const slug = props.game?.slug || 'juice-run';
     const { data } = await window.axios.post(`/play/${slug}/score`, {
       score: stats.score,
       session_code: code,
+      device_id: device,
     });
     if (data?.ok && data.run) {
       runMeta.value = data.run;

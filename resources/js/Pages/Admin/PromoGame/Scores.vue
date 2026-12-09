@@ -24,6 +24,10 @@
             <div class="text-2xl font-bold text-gray-900">{{ stats.total }}</div>
             <div class="text-xs text-gray-500">إجمالي الجولات</div>
           </div>
+          <div class="rounded-xl bg-sky-50 p-4 shadow ring-1 ring-sky-100">
+            <div class="text-2xl font-bold text-sky-700">{{ stats.devices ?? 0 }}</div>
+            <div class="text-xs text-sky-800">أجهزة دخلت اللعبة</div>
+          </div>
           <div class="rounded-xl bg-emerald-50 p-4 shadow ring-1 ring-emerald-100">
             <div class="text-2xl font-bold text-emerald-700">{{ stats.winners }}</div>
             <div class="text-xs text-emerald-800">فائزون (وصلوا جائزة)</div>
@@ -53,7 +57,7 @@
             <input
               v-model="q"
               type="search"
-              placeholder="بحث بكود الجلسة / كود التحقق / الجائزة"
+              placeholder="بحث بكود الجلسة / الجهاز / كود التحقق / الجائزة"
               class="w-full rounded-lg border px-3 py-2 text-sm"
             />
             <button type="submit" class="rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white">
@@ -73,6 +77,7 @@
                 <th class="px-4 py-3 text-right font-semibold">الوقت</th>
                 <th class="px-4 py-3 text-right font-semibold">النقاط</th>
                 <th class="px-4 py-3 text-right font-semibold">الجائزة</th>
+                <th class="px-4 py-3 text-right font-semibold">الجهاز</th>
                 <th class="px-4 py-3 text-right font-semibold">كود الجلسة</th>
                 <th class="px-4 py-3 text-right font-semibold">كود التحقق</th>
                 <th class="px-4 py-3 text-right font-semibold">الحالة</th>
@@ -95,6 +100,22 @@
                     {{ run.prize_emoji || '🎁' }} {{ run.prize_name }}
                   </span>
                   <span v-else class="text-gray-400">—</span>
+                </td>
+                <td class="px-4 py-3 whitespace-nowrap">
+                  <template v-if="run.device_short">
+                    <button
+                      type="button"
+                      class="font-mono text-xs sm:text-sm tracking-wide text-sky-800 underline-offset-2 hover:underline"
+                      :title="run.device_id"
+                      @click="filterByDevice(run.device_id)"
+                    >
+                      {{ run.device_short }}
+                    </button>
+                    <div class="text-xs text-gray-500 mt-0.5">
+                      {{ run.device_runs }} جلسة لهذا الجهاز
+                    </div>
+                  </template>
+                  <span v-else class="text-gray-400 text-xs">قديم / غير معروف</span>
                 </td>
                 <td class="px-4 py-3 font-mono text-xs sm:text-sm tracking-wide">{{ run.session_code }}</td>
                 <td class="px-4 py-3 font-mono text-xs sm:text-sm tracking-wide font-bold text-teal-800">
@@ -161,6 +182,15 @@ function search() {
   router.get(route('admin.promo-game.scores'), {
     filter: props.filter,
     q: q.value || undefined,
+  }, { preserveState: true, replace: true });
+}
+
+function filterByDevice(deviceId) {
+  if (!deviceId) return;
+  q.value = deviceId;
+  router.get(route('admin.promo-game.scores'), {
+    filter: 'all',
+    q: deviceId,
   }, { preserveState: true, replace: true });
 }
 

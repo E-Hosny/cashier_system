@@ -10,6 +10,7 @@ class PromoGameRun extends Model
     protected $fillable = [
         'promo_game_id',
         'session_code',
+        'device_id',
         'verify_code',
         'score',
         'prize_name',
