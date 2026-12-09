@@ -30,6 +30,7 @@ export function renderPreviewBarcode(el, code) {
 /**
  * باركود للطباعة على استيكر 38×25mm
  * لا تُثبّت الارتفاع في CSS بعد الرسم — يُشوّه الخطوط ويفشل الماسح
+ * margin أكبر = quiet zone يمنع قص أول الأعمدة على الطابعة الحرارية
  */
 export function renderPrintBarcode(el, code) {
     if (!el || !code) return;
@@ -40,12 +41,17 @@ export function renderPrintBarcode(el, code) {
             width: 1,
             height: 28,
             displayValue: false,
-            margin: 4,
+            margin: 10,
+            marginTop: 2,
+            marginBottom: 2,
         });
         el.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-        el.style.width = '100%';
+        el.style.display = 'block';
+        el.style.width = 'auto';
+        el.style.maxWidth = '100%';
         el.style.height = 'auto';
         el.style.maxHeight = '10mm';
+        el.style.marginInline = 'auto';
     } catch (e) {
         console.error(e);
     }

@@ -95,15 +95,22 @@
         align-items: center !important;
         justify-content: center !important;
         min-height: 0 !important;
+        /* الباركود LTR دائماً حتى لا ينزاح لليسار ويُقص داخل صفحات RTL */
+        direction: ltr !important;
+        overflow: visible !important;
+        padding-inline: 0.8mm !important;
+        box-sizing: border-box !important;
     }
 
     .sticker-barcode,
     .label-print-area svg {
-        width: 100% !important;
-        max-width: 34mm !important;
+        width: auto !important;
+        max-width: 32mm !important;
         height: auto !important;
         max-height: 10mm !important;
         display: block !important;
+        margin-inline: auto !important;
+        flex-shrink: 1 !important;
     }
 
     .sticker-code,

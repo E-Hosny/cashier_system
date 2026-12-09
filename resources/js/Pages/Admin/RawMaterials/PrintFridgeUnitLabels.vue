@@ -38,7 +38,7 @@
       dir="rtl"
     >
       <h2 class="sticker-title">{{ shortName(unit.product_name) }}</h2>
-      <div class="sticker-barcode-wrap">
+      <div class="sticker-barcode-wrap" dir="ltr">
         <svg :ref="(el) => setPrintRef(unit.id, el)" class="sticker-barcode"></svg>
       </div>
       <p class="sticker-code sticker-code-text">{{ shortName(unit.product_name) }}</p>
