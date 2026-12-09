@@ -65,6 +65,7 @@ export function createJuiceRunGame(canvas, options = {}) {
     time: 0,
     shake: 0,
     flash: 0,
+    hitFlash: 0,
     magnetTimer: 0,
     unlockedRewardIds: new Set(),
     highestReward: null,
@@ -214,6 +215,7 @@ export function createJuiceRunGame(canvas, options = {}) {
     state.time = 0;
     state.shake = 0;
     state.flash = 0;
+    state.hitFlash = 0;
     state.magnetTimer = 0;
     state.unlockedRewardIds = new Set();
     state.highestReward = null;
@@ -386,12 +388,26 @@ export function createJuiceRunGame(canvas, options = {}) {
     checkRewards();
   }
 
+  function playCrashSound() {
+    // صوت خسارة أوضح وأثقل من مؤثرات الجمع/القفز
+    playBeep(95, 0.42, 'sawtooth', 0.14);
+    setTimeout(() => playBeep(70, 0.35, 'square', 0.11), 55);
+    setTimeout(() => playBeep(180, 0.22, 'sawtooth', 0.09), 120);
+    setTimeout(() => playBeep(55, 0.5, 'triangle', 0.08), 180);
+  }
+
   function die() {
     if (!state.alive) return;
     state.alive = false;
-    state.shake = 16;
-    playBeep(150, 0.28, 'sawtooth', 0.055);
-    burst(state.player.x, state.player.y - 30, BRAND.danger, 22);
+    state.shake = 30;
+    state.hitFlash = 0.85;
+    playCrashSound();
+    const px = state.player.x;
+    const py = state.player.y - 30;
+    burst(px, py, BRAND.danger, 36);
+    burst(px, py - 10, '#FF8A8A', 18);
+    burst(px, py + 8, '#111111', 10);
+    floatText(px, py - 55, 'اصطدمت!', BRAND.danger);
     onGameOver({
       score: state.score,
       highestReward: state.highestReward,
@@ -401,8 +417,10 @@ export function createJuiceRunGame(canvas, options = {}) {
 
   function update(dt) {
     if (!state.alive) {
-      state.shake = Math.max(0, state.shake - dt * 28);
+      // اهتزاز ووميض أحمر يفضلوا ظاهرين شوية بعد الخسارة
+      state.shake = Math.max(0, state.shake - dt * 18);
       state.flash = Math.max(0, state.flash - dt);
+      state.hitFlash = Math.max(0, state.hitFlash - dt * 0.9);
       updateFx(dt);
       return;
     }
@@ -933,6 +951,13 @@ export function createJuiceRunGame(canvas, options = {}) {
 
     if (state.flash > 0) {
       ctx2d.fillStyle = `rgba(245,213,71,${0.18 * state.flash})`;
+      ctx2d.fillRect(0, 0, state.w, state.h);
+    }
+    if (state.hitFlash > 0) {
+      const a = Math.min(0.55, 0.62 * state.hitFlash);
+      ctx2d.fillStyle = `rgba(255,40,40,${a})`;
+      ctx2d.fillRect(0, 0, state.w, state.h);
+      ctx2d.fillStyle = `rgba(0,0,0,${0.18 * state.hitFlash})`;
       ctx2d.fillRect(0, 0, state.w, state.h);
     }
   }
