@@ -52,12 +52,11 @@ function trackWaitingWorker(worker) {
 }
 
 function onBeforeInstallPrompt(event) {
+    // منع البار الافتراضي للمتصفح وبار التثبيت المخصص — بضايق المستخدمين.
     event.preventDefault();
     deferredPrompt.value = event;
-    if (!isStandaloneDisplay() && !isDismissedRecently()) {
-        showAndroidInstall.value = true;
-        showIosInstall.value = false;
-    }
+    showAndroidInstall.value = false;
+    showIosInstall.value = false;
 }
 
 function onAppInstalled() {
@@ -83,10 +82,8 @@ export function initPwa() {
     initialized = true;
 
     isInstalled.value = isStandaloneDisplay();
-
-    if (!isInstalled.value && !isDismissedRecently() && isIosDevice()) {
-        showIosInstall.value = true;
-    }
+    showAndroidInstall.value = false;
+    showIosInstall.value = false;
 
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
     window.addEventListener('appinstalled', onAppInstalled);
