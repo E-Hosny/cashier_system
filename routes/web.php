@@ -32,6 +32,8 @@ use App\Http\Controllers\Admin\AttendanceGroupController;
 use App\Http\Controllers\Admin\EmployeeAttendanceSettingsController;
 use App\Http\Controllers\Admin\BranchController;
 use App\Http\Controllers\Admin\TenantSettingsController;
+use App\Http\Controllers\Admin\PromoGameController as AdminPromoGameController;
+use App\Http\Controllers\PromoGameController;
 use App\Http\Controllers\Admin\SpacesLabController;
 use App\Http\Controllers\Admin\ClosingPhotoReportController;
 use App\Http\Controllers\Admin\RolePermissionController;
@@ -261,6 +263,13 @@ Route::middleware([
         Route::put('/fridge-barcode-sale', [TenantSettingsController::class, 'updateFridgeBarcodeSale'])->name('fridge-barcode-sale.update');
         Route::post('/qz-keys', [TenantSettingsController::class, 'uploadQzKeys'])->name('qz-keys.upload');
         Route::get('/qz-trust-package', [QzTrayController::class, 'downloadTrustPackage'])->name('qz-trust-package.download');
+    });
+
+    // لعبة العرض الترويجي (عم حسني)
+    Route::middleware(['permission:tenant.settings|offers.manage'])->prefix('admin/promo-game')->name('admin.promo-game.')->group(function () {
+        Route::get('/', [AdminPromoGameController::class, 'edit'])->name('edit');
+        Route::put('/', [AdminPromoGameController::class, 'update'])->name('update');
+        Route::get('/scores', [AdminPromoGameController::class, 'scores'])->name('scores');
     });
 
     // معمل Spaces — أداة تقنية تبقى للسوبر أدمن
@@ -494,3 +503,7 @@ Route::post('/jobs/apply', [JobApplicationController::class, 'publicStore'])->na
 
 // Public Display Screen
 Route::get('/display/{tenant?}', [DisplayScreenController::class, 'show'])->name('display.screen');
+
+// Public Am Hosny promo game
+Route::get('/play/{slug?}', [PromoGameController::class, 'play'])->name('promo-game.play');
+Route::post('/play/{slug?}/score', [PromoGameController::class, 'submitScore'])->name('promo-game.score');

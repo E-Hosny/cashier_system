@@ -337,6 +337,17 @@ const navSections = computed(() => {
             icon: 'settings',
         });
     }
+    if (
+        page.props.tenantFeatures?.promo_juice_run
+        && (canManageTenantSettings.value || hasPermission('offers.manage') || isSuperAdmin.value)
+    ) {
+        admin.push({
+            label: 'لعبة عم حسني',
+            href: route('admin.promo-game.edit'),
+            active: route().current('admin.promo-game.*'),
+            icon: 'lab',
+        });
+    }
     if (canManageClosingSettings.value) {
         admin.push({
             label: 'إعدادات صور التقفيلة',

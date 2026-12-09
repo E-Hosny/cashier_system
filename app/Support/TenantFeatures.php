@@ -39,6 +39,8 @@ class TenantFeatures
             'fridge_barcode_sale' => (bool) ($tenant?->fridge_barcode_sale_enabled),
             'fridge_waste' => (bool) ($tenant?->fridge_barcode_sale_enabled)
                 && (bool) ($tenant?->fridge_waste_enabled),
+            // حملة مؤقتة — تُفعَّل فقط لتينانت عم حسني
+            'promo_juice_run' => (bool) ($tenant?->promo_juice_run_enabled),
         ];
     }
 
@@ -57,6 +59,8 @@ class TenantFeatures
                     ->where('fridge_barcode_sale_enabled', true)
                     ->where('fridge_waste_enabled', true)
                     ->exists(),
+            'promo_juice_run' => Schema::hasColumn('tenants', 'promo_juice_run_enabled')
+                && Tenant::query()->where('promo_juice_run_enabled', true)->exists(),
             default => true,
         };
     }
