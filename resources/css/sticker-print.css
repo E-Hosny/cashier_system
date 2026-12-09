@@ -122,15 +122,35 @@
         display: none !important;
     }
 
-    /* صفحة طباعة مخصصة (PrintLabel / PrintFridgeLabel) */
-    .sticker-print-page > *:not(.label-print-area) {
+    /* صفحة طباعة مخصصة (PrintLabel / PrintFridgeLabel) — استيكر واحد */
+    .sticker-print-page:not(.unit-labels-page) > *:not(.label-print-area) {
         display: none !important;
     }
 
-    .sticker-print-page .label-print-area {
+    .sticker-print-page:not(.unit-labels-page) .label-print-area {
         position: fixed !important;
         top: 0 !important;
         left: 0 !important;
         z-index: 999999 !important;
+    }
+
+    /* أكواد وحدات التلاجة: نفس مقاس استيكر المواد الخام، ملصق لكل صفحة */
+    .unit-labels-page > *:not(.unit-sticker) {
+        display: none !important;
+    }
+
+    .unit-labels-page .unit-sticker {
+        display: flex !important;
+        position: relative !important;
+        top: auto !important;
+        left: auto !important;
+        right: auto !important;
+        page-break-after: always !important;
+        break-after: page !important;
+    }
+
+    .unit-labels-page .unit-sticker:last-child {
+        page-break-after: auto !important;
+        break-after: auto !important;
     }
 }
