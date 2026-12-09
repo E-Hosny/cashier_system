@@ -758,35 +758,55 @@ export function createJuiceRunGame(canvas, options = {}) {
   }
 
   function drawHud() {
-    drawRoundedRect(14, 12, 158, 48, 16, 'rgba(0,0,0,0.42)');
+    // ابعد الـ HUD عن الزوايا المستديرة عشان الرقم ميتقصّش على الموبايل
+    const pad = state.w < 520 ? 18 : 14;
+    const scoreStr = String(Math.floor(state.score));
+    const scoreFont = state.w < 400 ? 'bold 22px Cairo, Tahoma, sans-serif' : 'bold 26px Cairo, Tahoma, sans-serif';
+    ctx2d.font = scoreFont;
+    const scoreW = ctx2d.measureText(scoreStr).width;
+    ctx2d.font = 'bold 12px Cairo, Tahoma, sans-serif';
+    const labelW = ctx2d.measureText('النقاط').width;
+    const scoreBoxW = Math.ceil(Math.max(scoreW, labelW) + 40);
+    const scoreBoxH = 56;
+    const scoreBoxX = pad;
+    const scoreBoxY = pad;
+
+    drawRoundedRect(scoreBoxX, scoreBoxY, scoreBoxW, scoreBoxH, 16, 'rgba(0,0,0,0.55)');
     ctx2d.fillStyle = BRAND.yellow;
     ctx2d.font = 'bold 12px Cairo, Tahoma, sans-serif';
-    ctx2d.fillText('النقاط', 28, 30);
+    ctx2d.fillText('النقاط', scoreBoxX + 16, scoreBoxY + 20);
     ctx2d.fillStyle = '#fff';
-    ctx2d.font = 'bold 24px Cairo, Tahoma, sans-serif';
-    ctx2d.fillText(String(state.score), 28, 52);
+    ctx2d.font = scoreFont;
+    ctx2d.fillText(scoreStr, scoreBoxX + 16, scoreBoxY + 44);
 
+    const sideX = scoreBoxX + scoreBoxW + 10;
     if (state.combo > 1) {
-      drawRoundedRect(184, 16, 118, 38, 14, 'rgba(31,138,61,0.9)');
+      const comboText = `كومبو ×${state.combo}`;
+      ctx2d.font = 'bold 15px Cairo, Tahoma, sans-serif';
+      const comboW = Math.ceil(ctx2d.measureText(comboText).width + 24);
+      drawRoundedRect(sideX, scoreBoxY + 2, comboW, 34, 14, 'rgba(31,138,61,0.95)');
       ctx2d.fillStyle = BRAND.yellow;
-      ctx2d.font = 'bold 16px Cairo, Tahoma, sans-serif';
-      ctx2d.fillText(`كومبو ×${state.combo}`, 196, 41);
+      ctx2d.fillText(comboText, sideX + 12, scoreBoxY + 24);
     }
 
     if (state.magnetTimer > 0) {
-      drawRoundedRect(184, 60, 130, 30, 12, 'rgba(245,213,71,0.9)');
-      ctx2d.fillStyle = '#111';
+      const magnetText = `مغناطيس ${state.magnetTimer.toFixed(1)}ث`;
       ctx2d.font = 'bold 13px Cairo, Tahoma, sans-serif';
-      ctx2d.fillText(`مغناطيس ${state.magnetTimer.toFixed(1)}ث`, 194, 80);
+      const magnetW = Math.ceil(ctx2d.measureText(magnetText).width + 24);
+      drawRoundedRect(sideX, scoreBoxY + scoreBoxH - 28, magnetW, 28, 12, 'rgba(245,213,71,0.95)');
+      ctx2d.fillStyle = '#111';
+      ctx2d.fillText(magnetText, sideX + 12, scoreBoxY + scoreBoxH - 9);
     }
 
+    const rightPad = pad;
     if (state.highestReward) {
       const label = `${state.highestReward.prize_emoji || '🎁'} ${state.highestReward.prize_name}`;
       ctx2d.font = 'bold 14px Cairo, Tahoma, sans-serif';
-      const tw = ctx2d.measureText(label).width + 28;
-      drawRoundedRect(state.w - tw - 14, 14, tw, 38, 14, 'rgba(245,213,71,0.95)');
+      const tw = Math.ceil(ctx2d.measureText(label).width + 28);
+      const rx = Math.max(pad, state.w - tw - rightPad);
+      drawRoundedRect(rx, pad, tw, 38, 14, 'rgba(245,213,71,0.95)');
       ctx2d.fillStyle = '#111';
-      ctx2d.fillText(label, state.w - tw, 39);
+      ctx2d.fillText(label, rx + 14, pad + 25);
     }
 
     // next reward hint — وبعد آخر جائزة هدف سكور لا نهائي
@@ -801,10 +821,14 @@ export function createJuiceRunGame(canvas, options = {}) {
     }
     if (hint) {
       ctx2d.font = 'bold 12px Cairo, Tahoma, sans-serif';
-      const tw = ctx2d.measureText(hint).width + 20;
-      drawRoundedRect(state.w - tw - 14, 60, tw, 28, 12, 'rgba(0,0,0,0.35)');
+      const tw = Math.ceil(ctx2d.measureText(hint).width + 24);
+      const maxTw = Math.max(80, state.w - pad * 2);
+      const hintW = Math.min(tw, maxTw);
+      const hx = Math.max(pad, state.w - hintW - rightPad);
+      const hy = pad + (state.highestReward ? 46 : 0);
+      drawRoundedRect(hx, hy, hintW, 28, 12, 'rgba(0,0,0,0.45)');
       ctx2d.fillStyle = '#E7F8EA';
-      ctx2d.fillText(hint, state.w - tw - 4, 79);
+      ctx2d.fillText(hint, hx + 12, hy + 19);
     }
   }
 
