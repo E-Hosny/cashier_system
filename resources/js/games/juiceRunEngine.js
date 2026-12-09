@@ -107,6 +107,10 @@ export function createJuiceRunGame(canvas, options = {}) {
     canvas.width = Math.floor(cssW * dpr);
     canvas.height = Math.floor(cssH * dpr);
     ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // الصفحة RTL؛ لو الـ canvas ورث الاتجاه النص بيترسم شمال النقطة ويطلع بره الصندوق
+    ctx2d.direction = 'ltr';
+    ctx2d.textAlign = 'left';
+    ctx2d.textBaseline = 'alphabetic';
     state.w = cssW;
     state.h = cssH;
     state.groundY = cssH * 0.78;
@@ -757,29 +761,41 @@ export function createJuiceRunGame(canvas, options = {}) {
     ctx2d.globalAlpha = 1;
   }
 
+  function drawHudText(text, x, y, align = 'left') {
+    ctx2d.direction = 'ltr';
+    ctx2d.textAlign = align;
+    ctx2d.textBaseline = 'middle';
+    ctx2d.fillText(text, x, y);
+  }
+
   function drawHud() {
-    // ابعد الـ HUD عن الزوايا المستديرة، واترك مساحة فوق/تحت للنص العربي
+    ctx2d.direction = 'ltr';
+    ctx2d.textAlign = 'left';
+    ctx2d.textBaseline = 'middle';
+
+    // ابعد الـ HUD عن الزوايا المستديرة، وكل النص جوّه الصندوق
     const pad = state.w < 520 ? 20 : 16;
     const scoreStr = String(Math.floor(state.score));
     const scoreFont = state.w < 400 ? 'bold 22px Cairo, Tahoma, sans-serif' : 'bold 26px Cairo, Tahoma, sans-serif';
     const labelFont = 'bold 13px Cairo, Tahoma, sans-serif';
+    const innerPad = 16;
+
     ctx2d.font = scoreFont;
     const scoreW = ctx2d.measureText(scoreStr).width;
     ctx2d.font = labelFont;
     const labelW = ctx2d.measureText('النقاط').width;
-    const scoreBoxW = Math.ceil(Math.max(scoreW, labelW) + 44);
-    const scoreBoxH = 62;
+    const scoreBoxW = Math.ceil(Math.max(scoreW, labelW) + innerPad * 2);
+    const scoreBoxH = 64;
     const scoreBoxX = pad;
     const scoreBoxY = pad;
 
     drawRoundedRect(scoreBoxX, scoreBoxY, scoreBoxW, scoreBoxH, 16, 'rgba(0,0,0,0.55)');
     ctx2d.fillStyle = BRAND.yellow;
     ctx2d.font = labelFont;
-    // baseline أوطى شوية عشان حروف زي "ا" و"ن" ماتتقطعش من فوق
-    ctx2d.fillText('النقاط', scoreBoxX + 18, scoreBoxY + 24);
+    drawHudText('النقاط', scoreBoxX + innerPad, scoreBoxY + 20);
     ctx2d.fillStyle = '#fff';
     ctx2d.font = scoreFont;
-    ctx2d.fillText(scoreStr, scoreBoxX + 18, scoreBoxY + 50);
+    drawHudText(scoreStr, scoreBoxX + innerPad, scoreBoxY + 44);
 
     const sideX = scoreBoxX + scoreBoxW + 10;
     if (state.combo > 1) {
@@ -788,16 +804,16 @@ export function createJuiceRunGame(canvas, options = {}) {
       const comboW = Math.ceil(ctx2d.measureText(comboText).width + 24);
       drawRoundedRect(sideX, scoreBoxY + 4, comboW, 34, 14, 'rgba(31,138,61,0.95)');
       ctx2d.fillStyle = BRAND.yellow;
-      ctx2d.fillText(comboText, sideX + 12, scoreBoxY + 26);
+      drawHudText(comboText, sideX + 12, scoreBoxY + 21);
     }
 
     if (state.magnetTimer > 0) {
       const magnetText = `مغناطيس ${state.magnetTimer.toFixed(1)}ث`;
       ctx2d.font = 'bold 13px Cairo, Tahoma, sans-serif';
       const magnetW = Math.ceil(ctx2d.measureText(magnetText).width + 24);
-      drawRoundedRect(sideX, scoreBoxY + scoreBoxH - 30, magnetW, 28, 12, 'rgba(245,213,71,0.95)');
+      drawRoundedRect(sideX, scoreBoxY + scoreBoxH - 32, magnetW, 28, 12, 'rgba(245,213,71,0.95)');
       ctx2d.fillStyle = '#111';
-      ctx2d.fillText(magnetText, sideX + 12, scoreBoxY + scoreBoxH - 11);
+      drawHudText(magnetText, sideX + 12, scoreBoxY + scoreBoxH - 18);
     }
 
     const rightPad = pad;
@@ -808,7 +824,7 @@ export function createJuiceRunGame(canvas, options = {}) {
       const rx = Math.max(pad, state.w - tw - rightPad);
       drawRoundedRect(rx, pad, tw, 38, 14, 'rgba(245,213,71,0.95)');
       ctx2d.fillStyle = '#111';
-      ctx2d.fillText(label, rx + 14, pad + 25);
+      drawHudText(label, rx + tw / 2, pad + 19, 'center');
     }
 
     // next reward hint — وبعد آخر جائزة هدف سكور لا نهائي
@@ -823,14 +839,14 @@ export function createJuiceRunGame(canvas, options = {}) {
     }
     if (hint) {
       ctx2d.font = 'bold 12px Cairo, Tahoma, sans-serif';
-      const tw = Math.ceil(ctx2d.measureText(hint).width + 24);
+      const tw = Math.ceil(ctx2d.measureText(hint).width + 28);
       const maxTw = Math.max(80, state.w - pad * 2);
       const hintW = Math.min(tw, maxTw);
       const hx = Math.max(pad, state.w - hintW - rightPad);
       const hy = pad + (state.highestReward ? 46 : 0);
-      drawRoundedRect(hx, hy, hintW, 28, 12, 'rgba(0,0,0,0.45)');
+      drawRoundedRect(hx, hy, hintW, 30, 12, 'rgba(0,0,0,0.45)');
       ctx2d.fillStyle = '#E7F8EA';
-      ctx2d.fillText(hint, hx + 12, hy + 19);
+      drawHudText(hint, hx + hintW / 2, hy + 15, 'center');
     }
   }
 
