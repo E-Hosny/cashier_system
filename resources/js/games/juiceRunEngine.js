@@ -101,6 +101,26 @@ export function createJuiceRunGame(canvas, options = {}) {
     beep(audioCtx, freq, duration, type, gain * sfxGainBoost());
   }
 
+  /** نغمة ممتدة لجرس الخسارة — تفضل شغّالة حتى بعد فتح المودال */
+  function playSustainedTone(freq, duration, type = 'sawtooth', gain = 0.1) {
+    ensureAudio();
+    if (!audioCtx) return;
+    const t = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    const vol = Math.max(0.001, gain * sfxGainBoost());
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(35, freq * 0.52), t + duration);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.setValueAtTime(vol * 0.9, t + duration * 0.25);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+    osc.connect(g);
+    g.connect(audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + duration + 0.08);
+  }
+
   function stopMusic() {
     if (musicEl) {
       try {
@@ -413,14 +433,25 @@ export function createJuiceRunGame(canvas, options = {}) {
   }
 
   function playCrashSound(mobileBoost = false) {
-    // صوت خسارة أقوى — وعلى الموبايل أعلى لأن السماعات أضعف
-    const m = mobileBoost ? 1.7 : 1.25;
-    playBeep(90, 0.5, 'sawtooth', 0.18 * m);
-    setTimeout(() => playBeep(60, 0.42, 'square', 0.15 * m), 40);
-    setTimeout(() => playBeep(140, 0.28, 'sawtooth', 0.13 * m), 95);
-    setTimeout(() => playBeep(48, 0.55, 'triangle', 0.12 * m), 150);
-    setTimeout(() => playBeep(220, 0.2, 'square', 0.1 * m), 230);
-    setTimeout(() => playBeep(40, 0.45, 'sawtooth', 0.09 * m), 310);
+    // جرس خسارة طويل (~2.3ث) — يستمر بعد فتح المودال ومش بينقطع فجأة
+    const m = mobileBoost ? 1.85 : 1.35;
+
+    // ضربة أولى قوية
+    playBeep(110, 0.35, 'sawtooth', 0.2 * m);
+    playBeep(55, 0.55, 'square', 0.14 * m);
+
+    // جرس ممتد ينزل تدريجياً (ده اللي يطول الصوت)
+    playSustainedTone(180, 1.35, 'sawtooth', 0.13 * m);
+    playSustainedTone(90, 1.8, 'triangle', 0.11 * m);
+    playSustainedTone(52, 2.25, 'sawtooth', 0.1 * m);
+
+    // صدى / رنين بعد فتح المودال عشان الإحساس ميكملش فجأة
+    setTimeout(() => playBeep(140, 0.35, 'square', 0.1 * m), 420);
+    setTimeout(() => playSustainedTone(120, 1.1, 'triangle', 0.09 * m), 650);
+    setTimeout(() => playBeep(70, 0.4, 'sawtooth', 0.1 * m), 900);
+    setTimeout(() => playSustainedTone(64, 1.2, 'sawtooth', 0.08 * m), 1100);
+    setTimeout(() => playBeep(48, 0.55, 'triangle', 0.09 * m), 1450);
+    setTimeout(() => playBeep(40, 0.7, 'sawtooth', 0.07 * m), 1800);
   }
 
   function die() {
