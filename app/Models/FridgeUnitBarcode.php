@@ -18,6 +18,9 @@ class FridgeUnitBarcode extends Model
 
     public const STATUS_WASTED = 'wasted';
 
+    /** عجز تقفيلة — ليس هالك */
+    public const STATUS_SHORTAGE = 'shortage';
+
     protected $fillable = [
         'tenant_id',
         'fridge_pending_label_id',
@@ -35,6 +38,10 @@ class FridgeUnitBarcode extends Model
         'wasted_at',
         'wasted_by',
         'waste_note',
+        'shortage_at',
+        'shortage_by',
+        'shortage_note',
+        'shortage_submission_id',
     ];
 
     protected function casts(): array
@@ -44,6 +51,7 @@ class FridgeUnitBarcode extends Model
             'printed_at' => 'datetime',
             'sold_at' => 'datetime',
             'wasted_at' => 'datetime',
+            'shortage_at' => 'datetime',
         ];
     }
 

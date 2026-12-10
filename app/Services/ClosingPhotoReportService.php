@@ -14,6 +14,7 @@ use App\Models\ClosingPhotoReportSubmission;
 use App\Models\ClosingShortageCustomItem;
 use App\Models\ClosingShortageHiddenMaterial;
 use App\Models\FridgeProductConfig;
+use App\Models\FridgeUnitBarcode;
 use App\Models\Product;
 use App\Models\Tenant;
 use App\Models\User;
@@ -417,21 +418,95 @@ class ClosingPhotoReportService
             }
         }
 
-        return DB::transaction(function () use ($submission, $configs, $byConfigId, $user) {
+        $tenant = Tenant::query()->find($submission->tenant_id);
+        $barcodeService = app(FridgeUnitBarcodeService::class);
+
+        return DB::transaction(function () use ($submission, $configs, $byConfigId, $user, $tenant, $barcodeService) {
             $stocks = BranchFridgeStock::query()
                 ->where('branch_id', $submission->branch_id)
                 ->get()
                 ->keyBy(fn (BranchFridgeStock $s) => $s->product_id.'|'.($s->size ?? ''));
 
+            $inStockByConfig = FridgeUnitBarcode::query()
+                ->where('branch_id', $submission->branch_id)
+                ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
+                ->whereIn('fridge_product_config_id', $configs->pluck('id'))
+                ->orderBy('coded_at')
+                ->orderBy('id')
+                ->get()
+                ->groupBy('fridge_product_config_id');
+
             $saved = [];
 
             foreach ($configs as $config) {
                 $key = $config->product_id.'|'.($config->size ?? '');
-                $systemQty = (float) ($stocks->get($key)?->quantity ?? 0);
+                $requiresBarcode = $barcodeService->configRequiresUnitBarcode($config, $tenant);
+                $inStockUnits = $inStockByConfig->get($config->id, collect());
+                $systemQty = $requiresBarcode
+                    ? (float) $inStockUnits->count()
+                    : (float) ($stocks->get($key)?->quantity ?? 0);
                 $actualQty = (float) $byConfigId[$config->id]['actual_qty'];
                 $diffQty = round($actualQty - $systemQty, 4);
                 $unitPrice = $this->unitPriceForProduct($config->product, $config->size ?? '');
                 $diffValue = round($diffQty * $unitPrice, 2);
+
+                $presentCodes = [];
+                $missingCodes = [];
+
+                if ($requiresBarcode && $diffQty < -0.0001) {
+                    $rawCodes = $byConfigId[$config->id]['present_unit_codes'] ?? [];
+                    if (! is_array($rawCodes)) {
+                        throw ValidationException::withMessages([
+                            'fridge' => 'عند العجز يجب مسح أكواد الوحدات الموجودة فعليًا لمنتج «'
+                                .($config->product?->name ?? '#'.$config->id).'».',
+                        ]);
+                    }
+
+                    $presentCodes = collect($rawCodes)
+                        ->map(fn ($c) => strtoupper(trim((string) $c)))
+                        ->filter()
+                        ->unique()
+                        ->values()
+                        ->all();
+
+                    $need = (int) round($actualQty);
+                    if ($need < 0) {
+                        throw ValidationException::withMessages([
+                            'counts' => 'العدد الفعلي لا يمكن أن يكون سالبًا.',
+                        ]);
+                    }
+
+                    if (count($presentCodes) !== $need) {
+                        throw ValidationException::withMessages([
+                            'fridge' => '«'.($config->product?->name ?? 'منتج').'»: امسح بالضبط '
+                                .$need.' كود للوحدات الموجودة (مسحت '.count($presentCodes).').',
+                        ]);
+                    }
+
+                    $stockByCode = $inStockUnits->keyBy(fn (FridgeUnitBarcode $u) => strtoupper($u->unit_code));
+                    foreach ($presentCodes as $code) {
+                        if (! $stockByCode->has($code)) {
+                            throw ValidationException::withMessages([
+                                'fridge' => 'الكود «'.$code.'» غير موجود ضمن وحدات «'
+                                    .($config->product?->name ?? '').'» المتبقية في التلاجة.',
+                            ]);
+                        }
+                    }
+
+                    $missingUnits = $inStockUnits->filter(
+                        fn (FridgeUnitBarcode $u) => ! in_array(strtoupper($u->unit_code), $presentCodes, true)
+                    );
+                    $missingCodes = $missingUnits->pluck('unit_code')->values()->all();
+
+                    foreach ($missingUnits as $unit) {
+                        $unit->status = FridgeUnitBarcode::STATUS_SHORTAGE;
+                        $unit->shortage_at = now();
+                        $unit->shortage_by = $user->id;
+                        $unit->shortage_note = 'عجز تقفيلة — لم تُمسح الوحدة ضمن الموجود فعليًا';
+                        $unit->shortage_submission_id = $submission->id;
+                        $unit->save();
+                    }
+                }
 
                 $row = ClosingPhotoReportFridgeCount::query()->updateOrCreate(
                     [
@@ -445,8 +520,18 @@ class ClosingPhotoReportService
                         'system_qty' => $systemQty,
                         'actual_qty' => $actualQty,
                         'diff_qty' => $diffQty,
+                        'present_unit_codes' => $presentCodes ?: null,
+                        'missing_unit_codes' => $missingCodes ?: null,
                     ]
                 );
+
+                $remainingQty = $requiresBarcode
+                    ? (float) FridgeUnitBarcode::query()
+                        ->where('branch_id', $submission->branch_id)
+                        ->where('fridge_product_config_id', $config->id)
+                        ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
+                        ->count()
+                    : $actualQty;
 
                 BranchFridgeStock::query()->updateOrCreate(
                     [
@@ -456,7 +541,7 @@ class ClosingPhotoReportService
                     ],
                     [
                         'tenant_id' => $submission->tenant_id,
-                        'quantity' => $actualQty,
+                        'quantity' => $remainingQty,
                     ]
                 );
 
@@ -471,6 +556,8 @@ class ClosingPhotoReportService
                     'diff_qty' => $diffQty,
                     'unit_price' => $unitPrice,
                     'diff_value' => $diffValue,
+                    'present_unit_codes' => $presentCodes ?: [],
+                    'missing_unit_codes' => $missingCodes,
                 ];
             }
 
@@ -549,16 +636,28 @@ class ClosingPhotoReportService
     public function fridgePayload(Tenant $tenant, int $branchId, ?ClosingPhotoReportSubmission $submission): array
     {
         $configs = $this->activeFridgeConfigs((int) $tenant->id);
+        $barcodeService = app(FridgeUnitBarcodeService::class);
         $stocks = BranchFridgeStock::query()
             ->where('branch_id', $branchId)
             ->get()
             ->keyBy(fn (BranchFridgeStock $s) => $s->product_id.'|'.($s->size ?? ''));
 
+        $unitCounts = FridgeUnitBarcode::query()
+            ->where('branch_id', $branchId)
+            ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
+            ->whereIn('fridge_product_config_id', $configs->pluck('id'))
+            ->selectRaw('fridge_product_config_id, COUNT(*) as qty')
+            ->groupBy('fridge_product_config_id')
+            ->pluck('qty', 'fridge_product_config_id');
+
         $savedByConfig = collect($submission?->fridgeCounts ?? [])->keyBy('fridge_product_config_id');
 
-        $products = $configs->map(function (FridgeProductConfig $config) use ($stocks, $savedByConfig) {
+        $products = $configs->map(function (FridgeProductConfig $config) use ($stocks, $savedByConfig, $unitCounts, $barcodeService, $tenant) {
             $key = $config->product_id.'|'.($config->size ?? '');
-            $registered = (float) ($stocks->get($key)?->quantity ?? 0);
+            $requiresBarcode = $barcodeService->configRequiresUnitBarcode($config, $tenant);
+            $registered = $requiresBarcode
+                ? (float) ($unitCounts[$config->id] ?? 0)
+                : (float) ($stocks->get($key)?->quantity ?? 0);
             $saved = $savedByConfig->get($config->id);
 
             return [
@@ -567,10 +666,13 @@ class ClosingPhotoReportService
                 'product_name' => $config->product?->name ?? '—',
                 'size' => $config->size ?? '',
                 'registered_qty' => $registered,
+                'require_unit_barcode' => $requiresBarcode,
                 'exclude_from_closing_count' => (bool) $config->exclude_from_closing_count,
                 'actual_qty' => $saved ? (float) $saved->actual_qty : null,
                 'system_qty_at_count' => $saved ? (float) $saved->system_qty : null,
                 'diff_qty' => $saved ? (float) $saved->diff_qty : null,
+                'missing_unit_codes' => $saved?->missing_unit_codes ?? [],
+                'present_unit_codes' => $saved?->present_unit_codes ?? [],
             ];
         })->values()->all();
 
@@ -591,6 +693,8 @@ class ClosingPhotoReportService
                         'diff_qty' => $diffQty,
                         'unit_price' => $unitPrice,
                         'diff_value' => round($diffQty * $unitPrice, 2),
+                        'missing_unit_codes' => $row->missing_unit_codes ?? [],
+                        'present_unit_codes' => $row->present_unit_codes ?? [],
                     ];
                 })
             );
@@ -759,6 +863,8 @@ class ClosingPhotoReportService
                 'diff_qty' => $diffQty,
                 'unit_price' => $unitPrice,
                 'diff_value' => $diffValue,
+                'missing_unit_codes' => array_values($row['missing_unit_codes'] ?? []),
+                'present_unit_codes' => array_values($row['present_unit_codes'] ?? []),
             ];
 
             if ($diffQty > 0.0001) {

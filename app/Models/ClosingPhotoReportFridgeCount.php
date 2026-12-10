@@ -16,6 +16,8 @@ class ClosingPhotoReportFridgeCount extends Model
         'system_qty',
         'actual_qty',
         'diff_qty',
+        'present_unit_codes',
+        'missing_unit_codes',
     ];
 
     protected function casts(): array
@@ -24,6 +26,8 @@ class ClosingPhotoReportFridgeCount extends Model
             'system_qty' => 'decimal:4',
             'actual_qty' => 'decimal:4',
             'diff_qty' => 'decimal:4',
+            'present_unit_codes' => 'array',
+            'missing_unit_codes' => 'array',
         ];
     }
 

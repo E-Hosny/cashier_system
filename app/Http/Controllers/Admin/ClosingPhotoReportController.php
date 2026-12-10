@@ -636,6 +636,8 @@ class ClosingPhotoReportController extends Controller
             'counts' => ['required', 'array', 'min:1'],
             'counts.*.config_id' => ['required', 'integer', 'exists:fridge_product_configs,id'],
             'counts.*.actual_qty' => ['required', 'numeric'],
+            'counts.*.present_unit_codes' => ['nullable', 'array'],
+            'counts.*.present_unit_codes.*' => ['string', 'max:64'],
         ]);
 
         $branchId = BranchContext::id() ?: $user->branch_id;

@@ -219,9 +219,11 @@
               <h4 class="text-lg font-bold text-gray-900">أعداد التلاجة الفعلية</h4>
               <p class="text-sm text-gray-600 mt-1">
                 <template v-if="!fridgeCounted">
-                  أدخل العدد الموجود فعلياً لكل منتج نشط في تلاجة فرع
+                  1) اكتب العدد الموجود فعليًا في تلاجة
                   <strong>{{ branch.name }}</strong>.
-                  بعد الحفظ يقارن النظام بالمسجّل ويسوّي المخزون حسب الواقع (مرة واحدة فقط).
+                  2) لو ظهر عجز في منتج بالباركود: امسح أكواد الوحدات الموجودة فقط — الباقي يُسجَّل
+                  <strong class="text-red-700">عجز</strong>
+                  (مش هالك).
                 </template>
                 <template v-else>
                   تم حفظ جرد تلاجة فرع <strong>{{ branch.name }}</strong> وتسوية المخزون.
@@ -274,6 +276,16 @@
                     <span class="text-red-700 font-bold">العجز: {{ formatQty(Math.abs(item.diff_qty)) }}</span>
                     <span v-if="item.unit_price">سعر الوحدة: {{ formatMoney(item.unit_price) }}</span>
                   </div>
+                  <div v-if="(item.missing_unit_codes || []).length" class="mt-2 text-xs">
+                    <div class="font-semibold text-red-800 mb-1">أكواد العجز (الضائع):</div>
+                    <div class="flex flex-wrap gap-1">
+                      <span
+                        v-for="code in item.missing_unit_codes"
+                        :key="'miss-' + item.config_id + '-' + code"
+                        class="font-mono bg-red-50 border border-red-200 text-red-800 px-2 py-0.5 rounded"
+                      >{{ code }}</span>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -313,11 +325,13 @@
                 v-for="product in fridgeInputs"
                 :key="product.config_id"
                 class="border border-gray-200 rounded-xl p-3 space-y-2"
+                :class="needsPresentScan(product) ? 'border-red-300 bg-red-50/40' : ''"
               >
                 <div class="flex items-start justify-between gap-2">
                   <div>
                     <div class="font-semibold text-gray-900">{{ product.product_name }}</div>
                     <div v-if="product.size" class="text-xs text-gray-500">المقاس: {{ translateSize(product.size) }}</div>
+                    <div v-if="product.require_unit_barcode" class="text-[11px] text-cyan-800 font-semibold mt-0.5">بيع بالباركود</div>
                   </div>
                   <div class="text-xs text-gray-600 text-left">
                     المسجّل:
@@ -329,14 +343,64 @@
                 <input
                   v-model.number="product.actual_qty"
                   type="number"
-                  step="any"
+                  step="1"
+                  min="0"
                   class="w-full border rounded-lg px-3 py-2.5 text-base"
                   :disabled="savingFridge"
                   required
+                  @input="onActualQtyChanged(product)"
                 />
 
                 <div class="text-xs font-semibold" :class="diffClass(liveDiff(product))">
                   {{ diffLabel(liveDiff(product)) }}
+                </div>
+
+                <div
+                  v-if="needsPresentScan(product)"
+                  class="rounded-lg border p-3 space-y-2"
+                  :class="isPresentScanComplete(product)
+                    ? 'border-emerald-300 bg-emerald-50'
+                    : 'border-red-200 bg-white'"
+                >
+                  <template v-if="isPresentScanComplete(product)">
+                    <div class="text-sm font-bold text-emerald-800">
+                      تم مسح {{ scanNeedCount(product) }} كود للموجود ✓
+                    </div>
+                    <p class="text-xs text-emerald-900">
+                      الباقي هيتسجل <strong>عجز</strong> (مش هالك). تقدر تشيل كود لو حابب تعدّل.
+                    </p>
+                  </template>
+                  <template v-else>
+                    <div class="text-sm font-bold text-red-800">
+                      امسح {{ scanNeedCount(product) }} كود للوحدات الموجودة الآن
+                    </div>
+                    <p class="text-xs text-gray-600">
+                      مسحت {{ (product.present_unit_codes || []).length }} من {{ scanNeedCount(product) }}.
+                      الأكواد اللي مش هتتمسح هتتسجل <strong>عجز</strong> (مش هالك).
+                    </p>
+                    <input
+                      :ref="(el) => setScanInputRef(product.config_id, el)"
+                      v-model="product.scan_buffer"
+                      type="text"
+                      autocomplete="off"
+                      autocapitalize="characters"
+                      class="w-full border rounded-lg px-3 py-2.5 font-mono text-sm"
+                      placeholder="امسح كود FU… يُضاف تلقائيًا"
+                      :disabled="savingFridge"
+                      @input="onPresentScanInput(product)"
+                      @keydown.enter.prevent="addPresentCode(product)"
+                    />
+                  </template>
+                  <div v-if="(product.present_unit_codes || []).length" class="flex flex-wrap gap-1">
+                    <span
+                      v-for="(code, idx) in product.present_unit_codes"
+                      :key="product.config_id + '-' + code"
+                      class="inline-flex items-center gap-1 font-mono text-xs bg-emerald-50 border border-emerald-200 text-emerald-900 px-2 py-1 rounded"
+                    >
+                      {{ code }}
+                      <button type="button" class="text-red-600 font-bold" @click="removePresentCode(product, idx)">×</button>
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -521,6 +585,8 @@ export default {
         (shortages.items || []).filter((item) => item.status).map((item) => [item.key, item.status])
       ),
       fridgeInputs: [],
+      scanInputRefs: {},
+      presentScanTimers: {},
       phase,
       activeIndex: firstPending >= 0 ? firstPending : 0,
       uploading: false,
@@ -591,7 +657,13 @@ export default {
     },
     fridgeInputsReady() {
       return this.fridgeInputs.length > 0
-        && this.fridgeInputs.every((p) => p.actual_qty !== null && p.actual_qty !== '' && !Number.isNaN(Number(p.actual_qty)));
+        && this.fridgeInputs.every((p) => {
+          if (p.actual_qty === null || p.actual_qty === '' || Number.isNaN(Number(p.actual_qty))) return false;
+          if (this.needsPresentScan(p)) {
+            return (p.present_unit_codes || []).length === this.scanNeedCount(p);
+          }
+          return true;
+        });
     },
     statusBadge() {
       if (this.localComplete) return 'مكتمل';
@@ -658,11 +730,16 @@ export default {
       const prevById = Object.fromEntries(
         (this.fridgeInputs || []).map((p) => [p.config_id, p.actual_qty])
       );
+      const prevCodes = Object.fromEntries(
+        (this.fridgeInputs || []).map((p) => [p.config_id, p.present_unit_codes || []])
+      );
       this.fridgeInputs = next.map((p) => ({
         ...p,
         actual_qty: prevById[p.config_id] !== undefined && prevById[p.config_id] !== null
           ? prevById[p.config_id]
           : p.actual_qty,
+        present_unit_codes: prevCodes[p.config_id] || p.present_unit_codes || [],
+        scan_buffer: '',
       }));
     },
     buildFridgeInputs(fridge) {
@@ -674,8 +751,91 @@ export default {
           product_name: p.product_name,
           size: p.size || '',
           registered_qty: Number(p.registered_qty ?? 0),
+          require_unit_barcode: !!p.require_unit_barcode,
           actual_qty: p.actual_qty === null || p.actual_qty === undefined ? null : Number(p.actual_qty),
+          present_unit_codes: Array.isArray(p.present_unit_codes) ? [...p.present_unit_codes] : [],
+          scan_buffer: '',
         }));
+    },
+    needsPresentScan(product) {
+      if (!product?.require_unit_barcode) return false;
+      const diff = this.liveDiff(product);
+      return diff !== null && diff < -0.0001;
+    },
+    scanNeedCount(product) {
+      const n = Number(product?.actual_qty);
+      if (Number.isNaN(n) || n < 0) return 0;
+      return Math.round(n);
+    },
+    isPresentScanComplete(product) {
+      return (product.present_unit_codes || []).length >= this.scanNeedCount(product)
+        && this.scanNeedCount(product) >= 0
+        && this.needsPresentScan(product);
+    },
+    onActualQtyChanged(product) {
+      const need = this.scanNeedCount(product);
+      if (!this.needsPresentScan(product)) {
+        this.clearPresentScanTimer(product.config_id);
+        product.present_unit_codes = [];
+        product.scan_buffer = '';
+        return;
+      }
+      if ((product.present_unit_codes || []).length > need) {
+        product.present_unit_codes = product.present_unit_codes.slice(0, need);
+      }
+      this.$nextTick(() => this.focusScanInput(product.config_id));
+    },
+    setScanInputRef(configId, el) {
+      if (!this.scanInputRefs) this.scanInputRefs = {};
+      if (el) this.scanInputRefs[configId] = el;
+      else delete this.scanInputRefs[configId];
+    },
+    focusScanInput(configId) {
+      const el = this.scanInputRefs?.[configId];
+      if (el && typeof el.focus === 'function') el.focus();
+    },
+    clearPresentScanTimer(configId) {
+      if (!this.presentScanTimers) this.presentScanTimers = {};
+      if (this.presentScanTimers[configId]) {
+        clearTimeout(this.presentScanTimers[configId]);
+        delete this.presentScanTimers[configId];
+      }
+    },
+    onPresentScanInput(product) {
+      this.clearPresentScanTimer(product.config_id);
+      const code = String(product.scan_buffer || '').trim().toUpperCase();
+      // الماسح يكتب بسرعة ثم يتوقف — بعد توقف قصير نضيف تلقائيًا
+      const looksComplete = /^FU[A-Z0-9]{8,}$/i.test(code) || code.length >= 10;
+      if (!looksComplete) return;
+      if (!this.presentScanTimers) this.presentScanTimers = {};
+      this.presentScanTimers[product.config_id] = setTimeout(() => {
+        this.addPresentCode(product);
+      }, 120);
+    },
+    addPresentCode(product) {
+      this.clearPresentScanTimer(product.config_id);
+      const code = String(product.scan_buffer || '').trim().toUpperCase();
+      product.scan_buffer = '';
+      if (!code) return;
+      if (!this.needsPresentScan(product)) return;
+      const need = this.scanNeedCount(product);
+      if ((product.present_unit_codes || []).length >= need) {
+        this.errorMessage = `تم مسح العدد المطلوب (${need}) لهذا المنتج.`;
+        return;
+      }
+      if ((product.present_unit_codes || []).includes(code)) {
+        this.errorMessage = `الكود ${code} ممسوح بالفعل.`;
+        this.$nextTick(() => this.focusScanInput(product.config_id));
+        return;
+      }
+      product.present_unit_codes = [...(product.present_unit_codes || []), code];
+      this.errorMessage = null;
+      this.statusMessage = `تم تسجيل ${code} (${product.present_unit_codes.length}/${need})`;
+      this.$nextTick(() => this.focusScanInput(product.config_id));
+    },
+    removePresentCode(product, index) {
+      product.present_unit_codes = (product.present_unit_codes || []).filter((_, i) => i !== index);
+      this.$nextTick(() => this.focusScanInput(product.config_id));
     },
     formatQty(value) {
       const n = Number(value);
@@ -865,13 +1025,17 @@ export default {
             counts: this.fridgeInputs.map((p) => ({
               config_id: p.config_id,
               actual_qty: Number(p.actual_qty),
+              present_unit_codes: this.needsPresentScan(p) ? (p.present_unit_codes || []) : [],
             })),
           }),
         });
 
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.success) {
-          throw new Error(data.message || data.errors?.fridge?.[0] || data.errors?.counts?.[0] || 'فشل حفظ أعداد التلاجة');
+          const firstError = data.errors
+            ? Object.values(data.errors).flat().find(Boolean)
+            : null;
+          throw new Error(data.message || firstError || data.errors?.fridge?.[0] || data.errors?.counts?.[0] || 'فشل حفظ أعداد التلاجة');
         }
 
         if (data.submission) {
