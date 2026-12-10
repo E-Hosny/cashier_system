@@ -920,6 +920,19 @@ export default {
       if (this.filterCategoryId) {
         params.category_id = this.filterCategoryId;
       }
+      const salesMode = this.filters?.sales_mode || this.fridge?.sales_period?.mode;
+      if (salesMode && salesMode !== 'week') {
+        params.sales_mode = salesMode;
+        if (salesMode === 'day' && (this.filters?.sales_date || this.fridge?.sales_period?.date)) {
+          params.sales_date = this.filters?.sales_date || this.fridge?.sales_period?.date;
+        }
+        if (salesMode === 'range') {
+          const from = this.filters?.sales_from || this.fridge?.sales_period?.from;
+          const to = this.filters?.sales_to || this.fridge?.sales_period?.to;
+          if (from) params.sales_from = from;
+          if (to) params.sales_to = to;
+        }
+      }
       return params;
     },
     setPageTab(tab) {

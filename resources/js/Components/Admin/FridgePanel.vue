@@ -537,7 +537,52 @@ function goToBranchScope(branchId) {
     router.get(route('admin.raw-materials.index'), {
         tab: 'fridge',
         view_scope: String(branchId),
+        ...salesQueryParams(),
     }, { preserveState: false });
+}
+
+const salesMode = ref(props.fridge?.sales_period?.mode || 'week');
+const salesDate = ref(props.fridge?.sales_period?.date || '');
+const salesFrom = ref(props.fridge?.sales_period?.from || '');
+const salesTo = ref(props.fridge?.sales_period?.to || '');
+
+watch(() => props.fridge?.sales_period, (period) => {
+    if (!period) return;
+    salesMode.value = period.mode || 'week';
+    salesDate.value = period.date || '';
+    salesFrom.value = period.from || '';
+    salesTo.value = period.to || '';
+}, { deep: true });
+
+const salesPeriodLabel = computed(() => props.fridge?.sales_period?.label || 'آخر 7 أيام');
+
+function salesQueryParams() {
+    const params = { sales_mode: salesMode.value };
+    if (salesMode.value === 'day' && salesDate.value) {
+        params.sales_date = salesDate.value;
+    }
+    if (salesMode.value === 'range') {
+        if (salesFrom.value) params.sales_from = salesFrom.value;
+        if (salesTo.value) params.sales_to = salesTo.value;
+    }
+    return params;
+}
+
+function applySalesPeriod() {
+    router.get(route('admin.raw-materials.index'), {
+        tab: 'fridge',
+        view_scope: props.viewScope || 'central',
+        ...salesQueryParams(),
+    }, {
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+    });
+}
+
+function formatSalesQty(n) {
+    const x = Number(n) || 0;
+    return Number.isInteger(x) ? String(x) : x.toFixed(2);
 }
 </script>
 
@@ -616,6 +661,35 @@ function goToBranchScope(branchId) {
             لا يوجد مخزون في تلاجة هذا الفرع حالياً.
         </div>
 
+        <div class="bg-white border border-slate-200 rounded-xl p-4 no-print space-y-3">
+            <div class="flex flex-wrap items-end gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-gray-600 mb-1">فترة متوسط البيع اليومي</label>
+                    <select v-model="salesMode" class="border border-gray-300 rounded-lg p-2 text-sm bg-white min-w-[160px]">
+                        <option value="week">آخر أسبوع</option>
+                        <option value="day">يوم محدد</option>
+                        <option value="range">من تاريخ → إلى تاريخ</option>
+                    </select>
+                </div>
+                <div v-if="salesMode === 'day'">
+                    <label class="block text-xs font-semibold text-gray-600 mb-1">اليوم</label>
+                    <input v-model="salesDate" type="date" class="border border-gray-300 rounded-lg p-2 text-sm" />
+                </div>
+                <template v-if="salesMode === 'range'">
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-600 mb-1">من</label>
+                        <input v-model="salesFrom" type="date" class="border border-gray-300 rounded-lg p-2 text-sm" />
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-600 mb-1">إلى</label>
+                        <input v-model="salesTo" type="date" class="border border-gray-300 rounded-lg p-2 text-sm" />
+                    </div>
+                </template>
+                <button type="button" class="btn-primary text-sm" @click="applySalesPeriod">تطبيق</button>
+                <p class="text-sm text-gray-600 pb-2">{{ salesPeriodLabel }}</p>
+            </div>
+        </div>
+
         <div
             v-if="canManage && isCentralView && configs.length"
             class="flex flex-wrap items-center gap-3 mb-3 no-print"
@@ -686,11 +760,16 @@ function goToBranchScope(branchId) {
                 </div>
 
                 <div class="mt-3 text-sm">
-                    <span v-if="cfg.pending_units > 0" class="text-amber-800 font-semibold block">
-                        مكوّد: {{ cfg.pending_units }}
-                    </span>
-                    <span v-if="!isCentralView" :class="stockQtyClass(stockForConfig(cfg))">بالتلاجة: {{ stockForConfig(cfg) }}</span>
-                    <span v-if="isCentralView && cfg.pending_units <= 0" class="text-gray-400">—</span>
+                    <div class="font-semibold text-gray-800">متوسط البيع اليومي: {{ formatSalesQty(cfg.sales_avg_daily) }}</div>
+                    <div class="text-xs text-gray-500">إجمالي الفترة: {{ formatSalesQty(cfg.sales_total) }}</div>
+                    <ul v-if="isCentralView && cfg.sales_by_branch?.length" class="mt-1 space-y-0.5 text-xs text-gray-700">
+                        <li v-for="row in cfg.sales_by_branch" :key="'ms-' + cfg.id + '-' + row.branch_id">
+                            <span class="font-medium">{{ row.branch_name }}:</span>
+                            {{ formatSalesQty(row.avg_daily) }}/يوم
+                            <span class="text-gray-400">({{ formatSalesQty(row.total) }})</span>
+                        </li>
+                    </ul>
+                    <p v-else-if="!cfg.sales_total" class="text-xs text-gray-400 mt-0.5">لا مبيعات في الفترة</p>
                 </div>
 
                 <div v-if="canManage && isCentralView && rowSelection[cfg.id]?.selected" class="mt-3">
@@ -761,7 +840,7 @@ function goToBranchScope(branchId) {
                         <th class="p-3 text-right">المنتج</th>
                         <th class="p-3 text-right">المقاس</th>
                         <th class="p-3 text-right">مقادير عند البيع</th>
-                        <th class="p-3 text-right">مكوّد / بالتلاجة</th>
+                        <th class="p-3 text-right min-w-[180px]">متوسط البيع اليومي</th>
                         <th v-if="canManage && isCentralView" class="p-3 text-center">إجراءات</th>
                         <th v-if="canEditBranchStock" class="p-3 text-center">تعديل مخزون الفرع</th>
                     </tr>
@@ -818,12 +897,17 @@ function goToBranchScope(branchId) {
                                 لا توجد مقادير مربوطة بهذا المنتج/المقاس.
                             </p>
                         </td>
-                        <td class="p-3">
-                            <span v-if="cfg.pending_units > 0" class="text-amber-800 font-semibold block">
-                                مكوّد: {{ cfg.pending_units }}
-                            </span>
-                            <span v-if="!isCentralView" :class="stockQtyClass(stockForConfig(cfg))">بالتلاجة: {{ stockForConfig(cfg) }}</span>
-                            <span v-if="isCentralView && cfg.pending_units <= 0" class="text-gray-400">—</span>
+                        <td class="p-3 align-top">
+                            <div class="font-bold text-cyan-900">{{ formatSalesQty(cfg.sales_avg_daily) }} <span class="text-xs font-normal text-gray-500">/ يوم</span></div>
+                            <div class="text-xs text-gray-500 mt-0.5">إجمالي: {{ formatSalesQty(cfg.sales_total) }}</div>
+                            <ul v-if="isCentralView && cfg.sales_by_branch?.length" class="mt-1.5 space-y-0.5 text-xs text-gray-700">
+                                <li v-for="row in cfg.sales_by_branch" :key="'s-' + cfg.id + '-' + row.branch_id" class="flex flex-wrap gap-1">
+                                    <span class="font-semibold">{{ row.branch_name }}:</span>
+                                    <span>{{ formatSalesQty(row.avg_daily) }}/يوم</span>
+                                    <span class="text-gray-400">({{ formatSalesQty(row.total) }})</span>
+                                </li>
+                            </ul>
+                            <p v-else-if="!(cfg.sales_total > 0)" class="text-xs text-gray-400 mt-1">—</p>
                         </td>
                         <td v-if="canManage && isCentralView" class="p-3 text-center">
                             <div v-if="rowSelection[cfg.id]?.selected" class="mb-2">

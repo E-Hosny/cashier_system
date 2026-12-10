@@ -12,6 +12,7 @@ use App\Models\FridgePendingLabelItem;
 use App\Models\FridgeProductConfig;
 use App\Models\Product;
 use App\Models\FridgeUnitBarcode;
+use App\Models\OrderItem;
 use App\Models\Tenant;
 use App\Services\FridgeInventoryService;
 use App\Services\FridgeUnitBarcodeService;
@@ -20,6 +21,7 @@ use App\Support\BranchContext;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -60,12 +62,14 @@ class FridgeController extends Controller
     }
 
     /**
+     * @param  array{mode?: string, date?: string|null, from?: string|null, to?: string|null}  $salesFilters
      * @return array<string, mixed>
      */
-    public static function buildIndexPayload(?int $branchId = null): array
+    public static function buildIndexPayload(?int $branchId = null, array $salesFilters = []): array
     {
         $fridgeService = app(FridgeInventoryService::class);
         $pendingSums = self::pendingUnitsByConfigId();
+        $salesPeriod = self::resolveSalesPeriod($salesFilters);
 
         $mapConfig = function (FridgeProductConfig $c) use ($fridgeService, $pendingSums) {
             $variants = $c->product?->size_variants ?? [];
@@ -88,6 +92,9 @@ class FridgeController extends Controller
                 ])->values()->all(),
                 'sale_ingredients' => $fridgeService->saleIngredientsForDisplay($c),
                 'pending_units' => (float) ($pendingSums[$c->id] ?? 0),
+                'sales_by_branch' => [],
+                'sales_total' => 0.0,
+                'sales_avg_daily' => 0.0,
             ];
         };
 
@@ -98,6 +105,25 @@ class FridgeController extends Controller
 
         $configs = $allConfigs->where('is_active', true)->values()->map($mapConfig);
         $archivedConfigs = $allConfigs->where('is_active', false)->values()->map($mapConfig);
+
+        $salesRows = self::salesTotalsForPeriod(
+            $configs->map(fn (array $c) => [
+                'product_id' => (int) $c['product_id'],
+                'size' => (string) ($c['size'] ?? ''),
+            ])->all(),
+            $salesPeriod['start'],
+            $salesPeriod['end'],
+            $branchId
+        );
+        $branchNames = Branch::query()->orderBy('name')->pluck('name', 'id');
+        $days = max(1, (int) $salesPeriod['days']);
+
+        $configs = $configs->map(function (array $cfg) use ($salesRows, $branchNames, $days, $branchId) {
+            return self::attachSalesStats($cfg, $salesRows, $branchNames, $days, $branchId);
+        });
+        $archivedConfigs = $archivedConfigs->map(function (array $cfg) use ($salesRows, $branchNames, $days, $branchId) {
+            return self::attachSalesStats($cfg, $salesRows, $branchNames, $days, $branchId);
+        });
 
         $categories = Category::forProducts()
             ->orderBy('name')
@@ -183,7 +209,183 @@ class FridgeController extends Controller
             'finishedProducts' => $finishedProducts->values()->all(),
             'stocks' => $stocks,
             'stocksByBranch' => $stocksByBranch,
+            'sales_period' => [
+                'mode' => $salesPeriod['mode'],
+                'date' => $salesPeriod['date'],
+                'from' => $salesPeriod['from'],
+                'to' => $salesPeriod['to'],
+                'days' => $days,
+                'label' => $salesPeriod['label'],
+            ],
         ];
+    }
+
+    /**
+     * @param  array{mode?: string, date?: string|null, from?: string|null, to?: string|null}  $filters
+     * @return array{mode: string, date: ?string, from: string, to: string, start: Carbon, end: Carbon, days: int, label: string}
+     */
+    private static function resolveSalesPeriod(array $filters): array
+    {
+        $mode = (string) ($filters['mode'] ?? 'week');
+        if (! in_array($mode, ['week', 'day', 'range'], true)) {
+            $mode = 'week';
+        }
+
+        if ($mode === 'day') {
+            $date = (string) ($filters['date'] ?? Employee::businessDayAnchorFromNow());
+            try {
+                [$start, $end] = Employee::businessDayBoundsForAnchor($date);
+            } catch (\Throwable) {
+                $date = Employee::businessDayAnchorFromNow();
+                [$start, $end] = Employee::businessDayBoundsForAnchor($date);
+            }
+
+            return [
+                'mode' => 'day',
+                'date' => $date,
+                'from' => $date,
+                'to' => $date,
+                'start' => $start,
+                'end' => $end,
+                'days' => 1,
+                'label' => 'يوم '.$date,
+            ];
+        }
+
+        if ($mode === 'range') {
+            $from = (string) ($filters['from'] ?? '');
+            $to = (string) ($filters['to'] ?? '');
+            try {
+                $fromC = Carbon::parse($from)->startOfDay();
+                $toC = Carbon::parse($to)->startOfDay();
+            } catch (\Throwable) {
+                $mode = 'week';
+                $from = '';
+                $to = '';
+            }
+
+            if ($mode === 'range' && $from !== '' && $to !== '') {
+                if ($toC->lt($fromC)) {
+                    [$fromC, $toC] = [$toC, $fromC];
+                    [$from, $to] = [$to, $from];
+                }
+                $start = $fromC->copy()->setTime(7, 0, 0);
+                $end = $toC->copy()->addDay()->setTime(7, 0, 0);
+                $days = max(1, $fromC->diffInDays($toC) + 1);
+
+                return [
+                    'mode' => 'range',
+                    'date' => null,
+                    'from' => $fromC->toDateString(),
+                    'to' => $toC->toDateString(),
+                    'start' => $start,
+                    'end' => $end,
+                    'days' => $days,
+                    'label' => 'من '.$fromC->toDateString().' إلى '.$toC->toDateString(),
+                ];
+            }
+        }
+
+        $today = Employee::businessDayAnchorFromNow();
+        $endAnchor = Carbon::parse($today);
+        $startAnchor = $endAnchor->copy()->subDays(6);
+        $start = $startAnchor->copy()->setTime(7, 0, 0);
+        $end = $endAnchor->copy()->addDay()->setTime(7, 0, 0);
+
+        return [
+            'mode' => 'week',
+            'date' => null,
+            'from' => $startAnchor->toDateString(),
+            'to' => $endAnchor->toDateString(),
+            'start' => $start,
+            'end' => $end,
+            'days' => 7,
+            'label' => 'آخر 7 أيام ('.$startAnchor->toDateString().' → '.$endAnchor->toDateString().')',
+        ];
+    }
+
+    /**
+     * @param  list<array{product_id: int, size: string}>  $pairs
+     * @return Collection<string, Collection<int, float>> keyed by "product_id|size" then branch_id => qty
+     */
+    private static function salesTotalsForPeriod(array $pairs, Carbon $start, Carbon $end, ?int $branchId): Collection
+    {
+        $pairs = collect($pairs)
+            ->unique(fn (array $p) => $p['product_id'].'|'.$p['size'])
+            ->values();
+
+        if ($pairs->isEmpty()) {
+            return collect();
+        }
+
+        $productIds = $pairs->pluck('product_id')->unique()->values()->all();
+
+        $rows = OrderItem::query()
+            ->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->whereIn('order_items.product_id', $productIds)
+            ->where('orders.status', 'completed')
+            ->whereBetween('orders.created_at', [$start, $end])
+            ->when($branchId, fn ($q) => $q->where('orders.branch_id', $branchId))
+            ->selectRaw('order_items.product_id, COALESCE(order_items.size, "") as size, orders.branch_id, SUM(order_items.quantity) as total_qty')
+            ->groupBy('order_items.product_id', DB::raw('COALESCE(order_items.size, "")'), 'orders.branch_id')
+            ->get();
+
+        $wanted = $pairs->mapWithKeys(fn (array $p) => [$p['product_id'].'|'.$p['size'] => true]);
+
+        $grouped = collect();
+        foreach ($rows as $row) {
+            $key = ((int) $row->product_id).'|'.(string) $row->size;
+            if (! $wanted->has($key)) {
+                continue;
+            }
+            if (! $grouped->has($key)) {
+                $grouped[$key] = collect();
+            }
+            $grouped[$key][(int) $row->branch_id] = (float) $row->total_qty;
+        }
+
+        return $grouped;
+    }
+
+    /**
+     * @param  array<string, mixed>  $cfg
+     * @param  Collection<string, Collection<int, float>>  $salesRows
+     * @param  Collection<int, string>  $branchNames
+     * @return array<string, mixed>
+     */
+    private static function attachSalesStats(array $cfg, Collection $salesRows, Collection $branchNames, int $days, ?int $branchId): array
+    {
+        $key = ((int) $cfg['product_id']).'|'.(string) ($cfg['size'] ?? '');
+        $byBranch = $salesRows->get($key, collect());
+
+        $salesByBranch = $byBranch
+            ->map(function (float $total, int $bid) use ($branchNames, $days) {
+                return [
+                    'branch_id' => $bid,
+                    'branch_name' => (string) ($branchNames[$bid] ?? ('فرع #'.$bid)),
+                    'total' => round($total, 2),
+                    'avg_daily' => round($total / max(1, $days), 2),
+                ];
+            })
+            ->sortBy('branch_name', SORT_NATURAL | SORT_FLAG_CASE)
+            ->values()
+            ->all();
+
+        $total = round(collect($salesByBranch)->sum('total'), 2);
+        $avg = round($total / max(1, $days), 2);
+
+        if ($branchId) {
+            $match = collect($salesByBranch)->firstWhere('branch_id', $branchId);
+            $total = (float) ($match['total'] ?? 0);
+            $avg = (float) ($match['avg_daily'] ?? 0);
+            $salesByBranch = $match ? [$match] : [];
+        }
+
+        $cfg['sales_by_branch'] = $salesByBranch;
+        $cfg['sales_total'] = $total;
+        $cfg['sales_avg_daily'] = $avg;
+
+        return $cfg;
     }
 
     public function storeConfig(Request $request): RedirectResponse

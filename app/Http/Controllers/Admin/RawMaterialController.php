@@ -128,18 +128,29 @@ class RawMaterialController extends Controller
 
         $tenant = $request->user()?->tenant;
 
+        $salesFilters = [
+            'mode' => (string) $request->get('sales_mode', 'week'),
+            'date' => $request->get('sales_date'),
+            'from' => $request->get('sales_from'),
+            'to' => $request->get('sales_to'),
+        ];
+
         return Inertia::render('Admin/RawMaterials/Index', [
             'rawMaterials' => $rawMaterials,
             'pendingLabelsForBundle' => $viewScope === 'central' ? $this->pendingLabelsForBundlePayload() : [],
             'rawMaterialCategories' => Category::forRawMaterials()->orderBy('name')->get(['id', 'name']),
             'hubBranches' => $hubBranches,
             'branchDetail' => $branchDetail,
-            'fridge' => FridgeController::buildIndexPayload($fridgeBranchId),
+            'fridge' => FridgeController::buildIndexPayload($fridgeBranchId, $salesFilters),
             'fridgeBarcodeSaleEnabled' => (bool) ($tenant?->fridge_barcode_sale_enabled),
             'filters' => [
                 'category_id' => $categoryId,
                 'view_scope' => $viewScope,
                 'tab' => $request->get('tab', 'materials'),
+                'sales_mode' => $salesFilters['mode'],
+                'sales_date' => $salesFilters['date'],
+                'sales_from' => $salesFilters['from'],
+                'sales_to' => $salesFilters['to'],
             ],
         ]);
     }
