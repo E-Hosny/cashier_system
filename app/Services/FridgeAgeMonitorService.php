@@ -203,6 +203,7 @@ class FridgeAgeMonitorService
 
     /**
      * تنبيه: بيع وحدة أحدث بينما ما زالت وحدات أقدم في التلاجة.
+     * المقارنة بتاريخ التكويد (يوم فقط) وليس بالساعة داخل نفس اليوم.
      *
      * @param  Collection<int, FridgeUnitBarcode>  $stock
      * @param  Collection<int, FridgeUnitBarcode>  $soldToday
@@ -222,7 +223,9 @@ class FridgeAgeMonitorService
                 continue;
             }
 
-            $soldNewer = $soldToday->filter(function (FridgeUnitBarcode $u) use ($productId, $size, $oldestStock) {
+            $oldestDate = $oldestStock->coded_at->toDateString();
+
+            $soldNewer = $soldToday->filter(function (FridgeUnitBarcode $u) use ($productId, $size, $oldestDate) {
                 if ((int) $u->product_id !== $productId || (string) ($u->size ?? '') !== $size) {
                     return false;
                 }
@@ -230,7 +233,8 @@ class FridgeAgeMonitorService
                     return false;
                 }
 
-                return $u->coded_at->gt($oldestStock->coded_at);
+                // أحدث = تاريخ تكويد لاحق ليوم الأقدم المتبقي (نفس اليوم لا يُعد مخالفة)
+                return $u->coded_at->toDateString() > $oldestDate;
             });
 
             if ($soldNewer->isEmpty()) {
@@ -241,11 +245,11 @@ class FridgeAgeMonitorService
                 'key' => $key,
                 'product_name' => $first->product?->name ?? '—',
                 'size' => $size !== '' ? $size : null,
-                'oldest_in_stock' => $oldestStock->coded_at->format('Y-m-d'),
+                'oldest_in_stock' => $oldestDate,
                 'oldest_age_days' => $this->ageDays($oldestStock->coded_at, $today),
                 'oldest_bucket' => $this->bucketFor($oldestStock->coded_at, $today),
                 'older_units_left' => $stockUnits->filter(
-                    fn (FridgeUnitBarcode $u) => $u->coded_at && ! $u->coded_at->gt($oldestStock->coded_at)
+                    fn (FridgeUnitBarcode $u) => $u->coded_at && $u->coded_at->toDateString() <= $oldestDate
                 )->count(),
                 'sold_newer_count' => $soldNewer->count(),
                 'sold_newer_dates' => $soldNewer
@@ -257,7 +261,7 @@ class FridgeAgeMonitorService
                 'message' => sprintf(
                     'تم بيع %d وحدة أحدث اليوم بينما ما زال بالصنف وحدات مكتودة منذ %s',
                     $soldNewer->count(),
-                    $oldestStock->coded_at->format('Y-m-d')
+                    $oldestDate
                 ),
             ];
         }

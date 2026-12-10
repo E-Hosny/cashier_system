@@ -181,6 +181,8 @@ class CashierController extends Controller
 
         $fifoWarning = null;
         if ($tenant->fridge_fifo_cashier_alert_enabled && $unit->coded_at) {
+            // مقارنة بيوم التكويد فقط — نفس اليوم لا يُعد أقدم/أحدث
+            $scannedDate = $unit->coded_at->toDateString();
             $older = FridgeUnitBarcode::query()
                 ->where('tenant_id', $tenant->id)
                 ->where('branch_id', $branchId)
@@ -189,7 +191,7 @@ class CashierController extends Controller
                 ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
                 ->where('id', '!=', $unit->id)
                 ->whereNotNull('coded_at')
-                ->where('coded_at', '<', $unit->coded_at)
+                ->whereDate('coded_at', '<', $scannedDate)
                 ->orderBy('coded_at')
                 ->orderBy('id')
                 ->first();
@@ -203,20 +205,20 @@ class CashierController extends Controller
                     ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
                     ->where('id', '!=', $unit->id)
                     ->whereNotNull('coded_at')
-                    ->where('coded_at', '<', $unit->coded_at)
+                    ->whereDate('coded_at', '<', $scannedDate)
                     ->count();
 
                 $sizeLabel = $unit->size !== '' ? ' ('.$unit->size.')' : '';
                 $fifoWarning = [
                     'title' => 'تنبيه: يوجد منتج أقدم في التلاجة',
                     'message' => 'أنت تمسح «'.$product->name.$sizeLabel.'» مكتود بتاريخ '
-                        .$unit->coded_at->format('Y-m-d')
+                        .$scannedDate
                         .' بينما ما زال بالتلاجة '
                         .$olderCount
                         .' وحدة أقدم (أقدمها '.$older->coded_at->format('Y-m-d')
                         .'). يُفضَّل بيع الأقدم أولاً حتى لا يفسد.',
                     'product_name' => $product->name,
-                    'scanned_coded_at' => $unit->coded_at->format('Y-m-d'),
+                    'scanned_coded_at' => $scannedDate,
                     'oldest_coded_at' => $older->coded_at->format('Y-m-d'),
                     'older_count' => $olderCount,
                 ];
