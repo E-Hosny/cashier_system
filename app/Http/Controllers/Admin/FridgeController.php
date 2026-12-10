@@ -227,8 +227,24 @@ class FridgeController extends Controller
     private static function resolveSalesPeriod(array $filters): array
     {
         $mode = (string) ($filters['mode'] ?? 'week');
-        if (! in_array($mode, ['week', 'day', 'range'], true)) {
+        if (! in_array($mode, ['week', 'yesterday', 'day', 'range'], true)) {
             $mode = 'week';
+        }
+
+        if ($mode === 'yesterday') {
+            $date = Carbon::parse(Employee::businessDayAnchorFromNow())->subDay()->toDateString();
+            [$start, $end] = Employee::businessDayBoundsForAnchor($date);
+
+            return [
+                'mode' => 'yesterday',
+                'date' => $date,
+                'from' => $date,
+                'to' => $date,
+                'start' => $start,
+                'end' => $end,
+                'days' => 1,
+                'label' => 'أمس ('.$date.')',
+            ];
         }
 
         if ($mode === 'day') {

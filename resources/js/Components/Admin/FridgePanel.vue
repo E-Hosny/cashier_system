@@ -667,6 +667,7 @@ function formatSalesQty(n) {
                     <label class="block text-xs font-semibold text-gray-600 mb-1">فترة متوسط البيع اليومي</label>
                     <select v-model="salesMode" class="border border-gray-300 rounded-lg p-2 text-sm bg-white min-w-[160px]">
                         <option value="week">آخر أسبوع</option>
+                        <option value="yesterday">أمس</option>
                         <option value="day">يوم محدد</option>
                         <option value="range">من تاريخ → إلى تاريخ</option>
                     </select>
