@@ -513,10 +513,9 @@ export function createJuiceRunGame(canvas, options = {}) {
     state.hitFlash = mobile ? 1.35 : 1.05;
     state.flash = 0.35; // ومضة صفراء قصيرة مع الأحمر
     stopMusic();
-    // مقطع الإدارة لو موجود، وإلا الصوت الافتراضي المولَّد
-    if (!playCustomLossSound()) {
-      playCrashSound(mobile);
-    }
+    // صوت الاصطدام الافتراضي دايمًا، والمقطع المرفوع من الإدارة يشتغل معاه لو موجود
+    playCrashSound(mobile);
+    playCustomLossSound();
     vibrateCrash();
 
     const px = state.player.x;
