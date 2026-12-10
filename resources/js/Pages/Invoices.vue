@@ -127,7 +127,13 @@ const translateSize = (size) => {
             <tbody>
               <tr v-for="(item, idx) in order.items" :key="idx">
                 <td class="p-2 border text-center">{{ idx + 1 }}</td>
-                <td class="p-2 border text-center">{{ item.product_name }}</td>
+                <td class="p-2 border text-center">
+                  <span>{{ item.product_name }}</span>
+                  <span
+                    v-if="item.unit_code"
+                    class="mr-1 font-mono text-xs text-gray-600"
+                  >· {{ item.unit_code }}</span>
+                </td>
                 <td class="p-2 border text-center">{{ item.quantity }}</td>
                 <td class="p-2 border text-center">{{ item.price }}</td>
                 <td class="p-2 border text-center">{{ translateSize(item.size) }}</td>

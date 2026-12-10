@@ -772,10 +772,25 @@ class CashierController extends Controller
             $end = $start->copy()->addDay();
         }
 
-        $orders = Order::with(['items'])
+        $orders = Order::with(['items.fridgeUnitBarcode'])
             ->whereBetween('created_at', [$start, $end])
             ->orderBy('created_at', 'asc')
-            ->get();
+            ->get()
+            ->map(function (Order $order) {
+                $order->setRelation(
+                    'items',
+                    $order->items->map(function (OrderItem $item) {
+                        $item->setAttribute(
+                            'unit_code',
+                            $item->fridgeUnitBarcode?->unit_code
+                        );
+
+                        return $item;
+                    })
+                );
+
+                return $order;
+            });
 
         return Inertia::render('Invoices', [
             'orders' => $orders,
