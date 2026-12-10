@@ -271,6 +271,8 @@ Route::middleware([
         Route::put('/', [AdminPromoGameController::class, 'update'])->name('update');
         Route::post('/music', [AdminPromoGameController::class, 'uploadMusic'])->name('music.upload');
         Route::delete('/music', [AdminPromoGameController::class, 'deleteMusic'])->name('music.destroy');
+        Route::post('/loss-sound', [AdminPromoGameController::class, 'uploadLossSound'])->name('loss-sound.upload');
+        Route::delete('/loss-sound', [AdminPromoGameController::class, 'deleteLossSound'])->name('loss-sound.destroy');
         Route::get('/scores', [AdminPromoGameController::class, 'scores'])->name('scores');
     });
 

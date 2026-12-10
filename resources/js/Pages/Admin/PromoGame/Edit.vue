@@ -113,6 +113,55 @@
             <p v-if="musicError" class="text-sm font-semibold text-red-700">{{ musicError }}</p>
           </div>
 
+          <div class="rounded-xl border border-rose-200 bg-rose-50 p-4 space-y-3">
+            <div>
+              <h3 class="font-semibold text-rose-950">صوت الخسارة / الاصطدام</h3>
+              <p class="text-sm text-rose-900/80 mt-1">
+                مقطع قصير يشتغل فقط لما اللاعب يخسر أو يصطدم. تقدر ترفعه، تستبدله، أو تحذفه.
+                لو مفيش مقطع، اللعبة تستخدم الصوت الافتراضي. الصيغ: mp3 / wav / ogg / m4a — حتى 6 ميجا.
+              </p>
+            </div>
+
+            <div v-if="lossSoundUrl" class="space-y-2 rounded-lg border border-rose-200 bg-white p-3">
+              <p class="text-xs font-semibold text-rose-800">المقطع الحالي</p>
+              <audio :key="lossSoundUrl" :src="lossSoundUrl" controls class="w-full max-w-md" />
+              <button
+                type="button"
+                class="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                :disabled="lossSoundBusy"
+                @click="removeLossSound"
+              >
+                إزالة صوت الخسارة
+              </button>
+            </div>
+            <p v-else class="text-sm text-rose-800">لا يوجد صوت خسارة مرفوع حالياً (هيُستخدم الافتراضي).</p>
+
+            <div class="flex flex-col gap-2 sm:flex-row sm:items-end">
+              <div class="flex-1 min-w-0">
+                <label class="mb-1 block text-xs font-medium text-rose-900">
+                  {{ lossSoundUrl ? 'استبدال بمقطع جديد' : 'رفع مقطع جديد' }}
+                </label>
+                <input
+                  ref="lossSoundInput"
+                  type="file"
+                  accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac"
+                  class="block w-full text-sm text-rose-950 file:mr-3 file:rounded-lg file:border-0 file:bg-rose-700 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-white"
+                  @change="onLossSoundPicked"
+                />
+              </div>
+              <button
+                type="button"
+                class="rounded-lg bg-rose-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 shrink-0"
+                :disabled="lossSoundBusy || !lossSoundFile"
+                @click="uploadLossSound"
+              >
+                {{ lossSoundBusy ? 'جاري الرفع...' : (lossSoundUrl ? 'استبدال المقطع' : 'رفع المقطع') }}
+              </button>
+            </div>
+            <p v-if="lossSoundFile" class="text-xs text-rose-800">الملف المختار: {{ lossSoundFile.name }}</p>
+            <p v-if="lossSoundError" class="text-sm font-semibold text-red-700">{{ lossSoundError }}</p>
+          </div>
+
           <hr />
 
           <div class="flex items-center justify-between gap-3">
@@ -243,6 +292,18 @@ watch(
     musicUrl.value = url || null;
   }
 );
+
+const lossSoundInput = ref(null);
+const lossSoundFile = ref(null);
+const lossSoundBusy = ref(false);
+const lossSoundError = ref('');
+const lossSoundUrl = ref(props.game.loss_sound_url || null);
+watch(
+  () => props.game.loss_sound_url,
+  (url) => {
+    lossSoundUrl.value = url || null;
+  }
+);
 const defaults = props.game.message_defaults || {
   win_title: 'مبروك من عم حسني!',
   win_message: 'كسبت اسم الجائزة',
@@ -370,6 +431,50 @@ function removeMusic() {
       musicUrl.value = null;
       musicFile.value = null;
       if (musicInput.value) musicInput.value.value = '';
+    },
+  });
+}
+
+function onLossSoundPicked(event) {
+  lossSoundError.value = '';
+  lossSoundFile.value = event?.target?.files?.[0] || null;
+}
+
+function uploadLossSound() {
+  if (!lossSoundFile.value) {
+    lossSoundError.value = 'اختَر ملف صوت الخسارة أولاً.';
+    return;
+  }
+  lossSoundBusy.value = true;
+  lossSoundError.value = '';
+  router.post(route('admin.promo-game.loss-sound.upload'), {
+    loss_sound: lossSoundFile.value,
+  }, {
+    forceFormData: true,
+    preserveScroll: true,
+    onError: (errors) => {
+      lossSoundError.value = errors?.loss_sound || 'تعذر رفع الملف.';
+    },
+    onFinish: () => {
+      lossSoundBusy.value = false;
+      lossSoundFile.value = null;
+      if (lossSoundInput.value) lossSoundInput.value.value = '';
+      lossSoundUrl.value = props.game.loss_sound_url || null;
+    },
+  });
+}
+
+function removeLossSound() {
+  if (!confirm('إزالة صوت الخسارة من اللعبة؟')) return;
+  lossSoundBusy.value = true;
+  lossSoundError.value = '';
+  router.delete(route('admin.promo-game.loss-sound.destroy'), {
+    preserveScroll: true,
+    onFinish: () => {
+      lossSoundBusy.value = false;
+      lossSoundUrl.value = null;
+      lossSoundFile.value = null;
+      if (lossSoundInput.value) lossSoundInput.value.value = '';
     },
   });
 }

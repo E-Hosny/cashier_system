@@ -42,12 +42,14 @@ export function createJuiceRunGame(canvas, options = {}) {
   const onReward = options.onReward || (() => {});
   const onGameOver = options.onGameOver || (() => {});
   const onScore = options.onScore || (() => {});
+  let lossSoundUrl = options.lossSoundUrl || null;
 
   const ctx2d = canvas.getContext('2d');
   let audioCtx = null;
   let musicEl = null;
   let musicSource = null;
   let musicGain = null;
+  let lossSoundEl = null;
   let raf = 0;
   let running = false;
   let lastTs = 0;
@@ -176,6 +178,55 @@ export function createJuiceRunGame(canvas, options = {}) {
 
     musicEl = el;
     el.play().catch(() => {});
+  }
+
+  function setLossSound(url) {
+    lossSoundUrl = url || null;
+  }
+
+  function stopLossSound() {
+    if (lossSoundEl) {
+      try {
+        lossSoundEl.pause();
+        lossSoundEl.removeAttribute('src');
+        lossSoundEl.load();
+      } catch (_) {
+        // ignore
+      }
+    }
+    lossSoundEl = null;
+  }
+
+  /** صوت مرفوع من الإدارة — يشتغل عند الاصطدام فقط */
+  function playCustomLossSound() {
+    if (!lossSoundUrl) return false;
+    ensureAudio();
+    stopLossSound();
+    try {
+      const el = new Audio(lossSoundUrl);
+      el.preload = 'auto';
+      el.crossOrigin = 'anonymous';
+      el.loop = false;
+      if (audioCtx) {
+        try {
+          const src = audioCtx.createMediaElementSource(el);
+          const gain = audioCtx.createGain();
+          gain.gain.value = 0.95;
+          src.connect(gain);
+          gain.connect(audioCtx.destination);
+          el.volume = 1;
+        } catch (_) {
+          el.volume = 0.95;
+        }
+      } else {
+        el.volume = 0.95;
+      }
+      lossSoundEl = el;
+      el.play().catch(() => {});
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   function resize() {
@@ -462,7 +513,10 @@ export function createJuiceRunGame(canvas, options = {}) {
     state.hitFlash = mobile ? 1.35 : 1.05;
     state.flash = 0.35; // ومضة صفراء قصيرة مع الأحمر
     stopMusic();
-    playCrashSound(mobile);
+    // مقطع الإدارة لو موجود، وإلا الصوت الافتراضي المولَّد
+    if (!playCustomLossSound()) {
+      playCrashSound(mobile);
+    }
     vibrateCrash();
 
     const px = state.player.x;
@@ -1104,6 +1158,7 @@ export function createJuiceRunGame(canvas, options = {}) {
   function destroy() {
     stop();
     stopMusic();
+    stopLossSound();
     window.removeEventListener('resize', resize);
   }
 
@@ -1123,6 +1178,7 @@ export function createJuiceRunGame(canvas, options = {}) {
     pauseMusic,
     resumeMusic,
     stopMusic,
+    setLossSound,
     getScore: () => state.score,
   };
 }

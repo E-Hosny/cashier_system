@@ -241,6 +241,7 @@ function startGame() {
       engine?.destroy();
       engine = createJuiceRunGame(canvasRef.value, {
         rewards: props.game?.rewards || [],
+        lossSoundUrl: props.game?.loss_sound_url || null,
         onReward: (reward, score) => {
           lastRewardScore.value = score;
           rewardPopup.value = reward;

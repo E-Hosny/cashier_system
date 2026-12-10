@@ -35,6 +35,8 @@ class PromoGameController extends Controller
                 'rules_intro' => $game->rules_intro,
                 'music_url' => $game->music_url,
                 'has_music' => filled($game->music_path),
+                'loss_sound_url' => $game->loss_sound_url,
+                'has_loss_sound' => filled($game->loss_sound_path),
                 'is_active' => $game->is_active,
                 'starts_at' => optional($game->starts_at)?->format('Y-m-d\TH:i'),
                 'ends_at' => optional($game->ends_at)?->format('Y-m-d\TH:i'),
@@ -174,6 +176,52 @@ class PromoGameController extends Controller
         $game->update(['music_path' => null]);
 
         return back()->with('success', 'تم حذف مقطع الصوت.');
+    }
+
+    public function uploadLossSound(Request $request): RedirectResponse
+    {
+        $this->abortUnlessCanManage();
+
+        $request->validate([
+            'loss_sound' => 'required|file|max:6144|mimes:mp3,wav,ogg,m4a,aac,mpeg,mpga,webm',
+        ], [
+            'loss_sound.required' => 'اختَر ملف صوت الخسارة أولاً.',
+            'loss_sound.max' => 'حجم الملف كبير (الحد الأقصى 6 ميجا).',
+            'loss_sound.mimes' => 'الصيغ المسموحة: mp3, wav, ogg, m4a, aac.',
+        ]);
+
+        $game = $this->resolveGame();
+        $file = $request->file('loss_sound');
+        $hadSound = filled($game->loss_sound_path);
+
+        if ($game->loss_sound_path && Storage::disk('public')->exists($game->loss_sound_path)) {
+            Storage::disk('public')->delete($game->loss_sound_path);
+        }
+
+        $path = $file->store('promo-games/'.$game->id.'/loss', 'public');
+        $game->update(['loss_sound_path' => $path]);
+
+        return back()->with(
+            'success',
+            $hadSound
+                ? 'تم استبدال صوت الخسارة. هيشتغل عند الاصطدام فقط.'
+                : 'تم رفع صوت الخسارة. هيشتغل عند الاصطدام فقط.'
+        );
+    }
+
+    public function deleteLossSound(): RedirectResponse
+    {
+        $this->abortUnlessCanManage();
+
+        $game = $this->resolveGame();
+
+        if ($game->loss_sound_path && Storage::disk('public')->exists($game->loss_sound_path)) {
+            Storage::disk('public')->delete($game->loss_sound_path);
+        }
+
+        $game->update(['loss_sound_path' => null]);
+
+        return back()->with('success', 'تم حذف صوت الخسارة.');
     }
 
     public function scores(Request $request): Response

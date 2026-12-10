@@ -19,6 +19,7 @@ class PromoGame extends Model
         'subtitle',
         'rules_intro',
         'music_path',
+        'loss_sound_path',
         'is_active',
         'starts_at',
         'ends_at',
@@ -84,6 +85,19 @@ class PromoGame extends Model
         return asset('storage/'.$this->music_path);
     }
 
+    public function getLossSoundUrlAttribute(): ?string
+    {
+        if (! $this->loss_sound_path) {
+            return null;
+        }
+
+        if (! Storage::disk('public')->exists($this->loss_sound_path)) {
+            return null;
+        }
+
+        return asset('storage/'.$this->loss_sound_path);
+    }
+
     public function publicPayload(?string $logoUrl = null): array
     {
         return [
@@ -93,6 +107,7 @@ class PromoGame extends Model
             'subtitle' => $this->subtitle,
             'rules_intro' => $this->rules_intro,
             'music_url' => $this->music_url,
+            'loss_sound_url' => $this->loss_sound_url,
             'is_live' => $this->isLive(),
             'starts_at' => optional($this->starts_at)?->toIso8601String(),
             'ends_at' => optional($this->ends_at)?->toIso8601String(),
