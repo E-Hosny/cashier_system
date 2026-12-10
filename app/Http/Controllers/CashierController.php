@@ -84,10 +84,23 @@ class CashierController extends Controller
             ->get()
             ->keyBy(fn ($s) => $s->product_id.'|'.$s->size);
 
+        // عند البيع بالباركود: الكمية المعروضة = وحدات in_stock الفعلية (نفس مراقبة التلاجة)
+        $unitCounts = FridgeUnitBarcode::query()
+            ->where('branch_id', $branchId)
+            ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
+            ->selectRaw('product_id, COALESCE(size, "") as size, COUNT(*) as qty')
+            ->groupBy('product_id', DB::raw('COALESCE(size, "")'))
+            ->get()
+            ->keyBy(fn ($row) => $row->product_id.'|'.$row->size);
+
         foreach ($configs as $config) {
             $key = $config->product_id.'|'.($config->size ?? '');
-            $stock = $stocks->get($key);
-            $quantity = (float) ($stock?->quantity ?? 0);
+            $requireUnitBarcode = $this->unitBarcodeService->configRequiresUnitBarcode($config, $tenant);
+            if ($requireUnitBarcode) {
+                $quantity = (float) ($unitCounts->get($key)?->qty ?? 0);
+            } else {
+                $quantity = (float) ($stocks->get($key)?->quantity ?? 0);
+            }
 
             $product = $config->product;
             if (! $product) {
@@ -110,7 +123,7 @@ class CashierController extends Controller
                 'price' => $price,
                 'fridge_quantity' => $quantity,
                 'image' => $product->image,
-                'require_unit_barcode' => $this->unitBarcodeService->configRequiresUnitBarcode($config, $tenant),
+                'require_unit_barcode' => $requireUnitBarcode,
             ];
         }
     }
