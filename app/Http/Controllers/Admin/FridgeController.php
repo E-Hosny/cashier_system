@@ -116,11 +116,15 @@ class FridgeController extends Controller
             $branchId
         );
         $branchNames = Branch::query()->orderBy('name')->pluck('name', 'id');
-        $stockByProductSize = BranchFridgeStock::query()
+        // نفس مصدر مراقبة التلاجة: عدد وحدات الباركود in_stock (وليس BranchFridgeStock)
+        $stockByProductSize = FridgeUnitBarcode::query()
+            ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
+            ->selectRaw('product_id, COALESCE(size, "") as size, branch_id, COUNT(*) as qty')
+            ->groupBy('product_id', DB::raw('COALESCE(size, "")'), 'branch_id')
             ->get()
-            ->groupBy(fn (BranchFridgeStock $s) => $s->product_id.'|'.($s->size ?? ''))
+            ->groupBy(fn ($row) => ((int) $row->product_id).'|'.(string) $row->size)
             ->map(fn (Collection $rows) => $rows->mapWithKeys(
-                fn (BranchFridgeStock $s) => [(int) $s->branch_id => (float) $s->quantity]
+                fn ($row) => [(int) $row->branch_id => (float) $row->qty]
             ));
         $days = max(1, (int) $salesPeriod['days']);
 
