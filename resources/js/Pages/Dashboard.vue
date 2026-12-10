@@ -25,10 +25,13 @@ const canUseFridgeWaste = computed(() =>
         roles.value.includes('admin')
     )
 );
-
-const canUseBarista = computed(() => {
-  return roles.value.includes('super admin') || roles.value.includes('admin') || roles.value.includes('barista');
-});
+const canUseFridgeMonitor = computed(() =>
+    !!tenantFeatures.value.fridge_barcode_sale && (
+        hasPermission('inventory.fridge_monitor') ||
+        isSuperAdmin.value ||
+        roles.value.includes('admin')
+    )
+);
 const isBaristaOnly = computed(() => {
   return roles.value.includes('barista') && !roles.value.includes('admin') && !roles.value.includes('super admin');
 });
@@ -139,11 +142,15 @@ function clearBranch() {
                                     <p class="text-sm text-gray-500 break-words leading-relaxed">مركزية</p>
                                 </div>
                             </a>
-                            <a v-if="canUseBarista" href="/barista" class="block p-6 bg-white rounded-lg shadow-lg transform transition hover:scale-105 hover:shadow-xl min-w-0">
+                            <a
+                                v-if="canUseFridgeMonitor"
+                                :href="route('admin.fridge-monitor.index')"
+                                class="block p-6 bg-white rounded-lg shadow-lg transform transition hover:scale-105 hover:shadow-xl ring-2 ring-cyan-100 min-w-0"
+                            >
                                 <div class="flex flex-col items-stretch w-full text-center min-w-0">
-                                    <div class="text-indigo-500 text-4xl mb-4">🧑‍🍳</div>
-                                    <h3 class="text-lg font-semibold text-gray-700 break-words leading-snug">الريسبي</h3>
-                                    <p class="text-sm text-gray-500 break-words leading-relaxed">مركزي</p>
+                                    <div class="text-cyan-600 text-4xl mb-4">🧊</div>
+                                    <h3 class="text-lg font-semibold text-gray-700 break-words leading-snug">التلاجة</h3>
+                                    <p class="text-sm text-gray-500 break-words leading-relaxed">متابعة أعمار المخزون وتنبيهات FIFO</p>
                                 </div>
                             </a>
                             <a
@@ -323,11 +330,15 @@ function clearBranch() {
                             </div>
                         </a>
 
-                        <a v-if="canUseBarista" href="/barista" class="block p-6 bg-white rounded-lg shadow-lg transform transition hover:scale-105 hover:shadow-xl min-w-0">
+                        <a
+                            v-if="canUseFridgeMonitor"
+                            :href="route('admin.fridge-monitor.index')"
+                            class="block p-6 bg-white rounded-lg shadow-lg transform transition hover:scale-105 hover:shadow-xl ring-2 ring-cyan-100 min-w-0"
+                        >
                             <div class="flex flex-col items-stretch w-full text-center min-w-0">
-                                <div class="text-indigo-500 text-4xl mb-4">🧑‍🍳</div>
-                                <h3 class="text-lg font-semibold text-gray-700 break-words leading-snug">الريسبي</h3>
-                                <p class="text-sm text-gray-500 break-words leading-relaxed">وصفات الباريستا حسب المنتج والمقاس</p>
+                                <div class="text-cyan-600 text-4xl mb-4">🧊</div>
+                                <h3 class="text-lg font-semibold text-gray-700 break-words leading-snug">التلاجة</h3>
+                                <p class="text-sm text-gray-500 break-words leading-relaxed">متابعة أعمار المخزون وتنبيهات FIFO</p>
                             </div>
                         </a>
                     </div>
