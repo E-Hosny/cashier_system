@@ -116,13 +116,19 @@ class FridgeController extends Controller
             $branchId
         );
         $branchNames = Branch::query()->orderBy('name')->pluck('name', 'id');
+        $stockByProductSize = BranchFridgeStock::query()
+            ->get()
+            ->groupBy(fn (BranchFridgeStock $s) => $s->product_id.'|'.($s->size ?? ''))
+            ->map(fn (Collection $rows) => $rows->mapWithKeys(
+                fn (BranchFridgeStock $s) => [(int) $s->branch_id => (float) $s->quantity]
+            ));
         $days = max(1, (int) $salesPeriod['days']);
 
-        $configs = $configs->map(function (array $cfg) use ($salesRows, $branchNames, $days, $branchId) {
-            return self::attachSalesStats($cfg, $salesRows, $branchNames, $days, $branchId);
+        $configs = $configs->map(function (array $cfg) use ($salesRows, $branchNames, $stockByProductSize, $days, $branchId) {
+            return self::attachSalesStats($cfg, $salesRows, $branchNames, $stockByProductSize, $days, $branchId);
         });
-        $archivedConfigs = $archivedConfigs->map(function (array $cfg) use ($salesRows, $branchNames, $days, $branchId) {
-            return self::attachSalesStats($cfg, $salesRows, $branchNames, $days, $branchId);
+        $archivedConfigs = $archivedConfigs->map(function (array $cfg) use ($salesRows, $branchNames, $stockByProductSize, $days, $branchId) {
+            return self::attachSalesStats($cfg, $salesRows, $branchNames, $stockByProductSize, $days, $branchId);
         });
 
         $categories = Category::forProducts()
@@ -367,39 +373,65 @@ class FridgeController extends Controller
      * @param  array<string, mixed>  $cfg
      * @param  Collection<string, Collection<int, float>>  $salesRows
      * @param  Collection<int, string>  $branchNames
+     * @param  Collection<string, Collection<int, float>>  $stockByProductSize
      * @return array<string, mixed>
      */
-    private static function attachSalesStats(array $cfg, Collection $salesRows, Collection $branchNames, int $days, ?int $branchId): array
-    {
+    private static function attachSalesStats(
+        array $cfg,
+        Collection $salesRows,
+        Collection $branchNames,
+        Collection $stockByProductSize,
+        int $days,
+        ?int $branchId
+    ): array {
         $key = ((int) $cfg['product_id']).'|'.(string) ($cfg['size'] ?? '');
         $byBranch = $salesRows->get($key, collect());
+        $stockByBranch = $stockByProductSize->get($key, collect());
 
-        $salesByBranch = $byBranch
-            ->map(function (float $total, int $bid) use ($branchNames, $days) {
+        $branchIds = $branchId
+            ? collect([(int) $branchId])
+            : $branchNames->keys()->map(fn ($id) => (int) $id)->values();
+
+        $salesByBranch = $branchIds
+            ->map(function (int $bid) use ($byBranch, $stockByBranch, $branchNames, $days) {
+                $total = (float) ($byBranch[$bid] ?? 0);
+                $stock = (float) ($stockByBranch[$bid] ?? 0);
+
                 return [
                     'branch_id' => $bid,
                     'branch_name' => (string) ($branchNames[$bid] ?? ('فرع #'.$bid)),
                     'total' => round($total, 2),
                     'avg_daily' => round($total / max(1, $days), 2),
+                    'stock_qty' => round($stock, 2),
                 ];
             })
+            ->filter(fn (array $row) => $row['avg_daily'] > 0 || abs($row['stock_qty']) > 0.0001)
             ->sortBy('branch_name', SORT_NATURAL | SORT_FLAG_CASE)
             ->values()
             ->all();
 
         $total = round(collect($salesByBranch)->sum('total'), 2);
         $avg = round($total / max(1, $days), 2);
+        $stockQty = round(collect($salesByBranch)->sum('stock_qty'), 2);
 
         if ($branchId) {
             $match = collect($salesByBranch)->firstWhere('branch_id', $branchId);
             $total = (float) ($match['total'] ?? 0);
             $avg = (float) ($match['avg_daily'] ?? 0);
-            $salesByBranch = $match ? [$match] : [];
+            $stockQty = (float) ($match['stock_qty'] ?? ($stockByBranch[(int) $branchId] ?? 0));
+            $salesByBranch = $match ? [$match] : [[
+                'branch_id' => (int) $branchId,
+                'branch_name' => (string) ($branchNames[(int) $branchId] ?? ('فرع #'.$branchId)),
+                'total' => 0.0,
+                'avg_daily' => 0.0,
+                'stock_qty' => round($stockQty, 2),
+            ]];
         }
 
         $cfg['sales_by_branch'] = $salesByBranch;
         $cfg['sales_total'] = $total;
         $cfg['sales_avg_daily'] = $avg;
+        $cfg['stock_qty'] = $stockQty;
 
         return $cfg;
     }

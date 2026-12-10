@@ -765,13 +765,17 @@ function formatSalesQty(n) {
                         متوسط البيع اليومي: {{ formatSalesQty(cfg.sales_avg_daily) }}
                         <span class="text-xs font-normal text-gray-500">/ يوم · {{ salesPeriodLabel }}</span>
                     </div>
+                    <div v-if="!isCentralView" class="text-xs mt-0.5" :class="stockQtyClass(cfg.stock_qty ?? 0)">
+                        متبقي بالتلاجة: {{ formatSalesQty(cfg.stock_qty ?? 0) }}
+                    </div>
                     <ul v-if="isCentralView && cfg.sales_by_branch?.length" class="mt-1 space-y-0.5 text-xs text-gray-700">
                         <li v-for="row in cfg.sales_by_branch" :key="'ms-' + cfg.id + '-' + row.branch_id">
                             <span class="font-medium">{{ row.branch_name }}:</span>
                             {{ formatSalesQty(row.avg_daily) }}/يوم
+                            <span :class="stockQtyClass(row.stock_qty)">· متبقي {{ formatSalesQty(row.stock_qty) }}</span>
                         </li>
                     </ul>
-                    <p v-else-if="!(cfg.sales_avg_daily > 0)" class="text-xs text-gray-400 mt-0.5">لا مبيعات في الفترة</p>
+                    <p v-else-if="isCentralView && !(cfg.sales_avg_daily > 0)" class="text-xs text-gray-400 mt-0.5">لا مبيعات في الفترة</p>
                 </div>
 
                 <div v-if="canManage && isCentralView && rowSelection[cfg.id]?.selected" class="mt-3">
@@ -905,13 +909,21 @@ function formatSalesQty(n) {
                                 <span class="text-xs font-normal text-gray-500">/ يوم</span>
                             </div>
                             <div class="text-xs text-gray-500 mt-0.5">{{ salesPeriodLabel }}</div>
+                            <div
+                                v-if="!isCentralView"
+                                class="text-xs mt-1 font-semibold"
+                                :class="stockQtyClass(cfg.stock_qty ?? 0)"
+                            >
+                                متبقي: {{ formatSalesQty(cfg.stock_qty ?? 0) }}
+                            </div>
                             <ul v-if="isCentralView && cfg.sales_by_branch?.length" class="mt-1.5 space-y-0.5 text-xs text-gray-700">
                                 <li v-for="row in cfg.sales_by_branch" :key="'s-' + cfg.id + '-' + row.branch_id" class="flex flex-wrap gap-1">
                                     <span class="font-semibold">{{ row.branch_name }}:</span>
                                     <span>{{ formatSalesQty(row.avg_daily) }}/يوم</span>
+                                    <span :class="stockQtyClass(row.stock_qty)">· متبقي {{ formatSalesQty(row.stock_qty) }}</span>
                                 </li>
                             </ul>
-                            <p v-else-if="!(cfg.sales_avg_daily > 0)" class="text-xs text-gray-400 mt-1">—</p>
+                            <p v-else-if="isCentralView && !(cfg.sales_avg_daily > 0) && !(cfg.stock_qty > 0)" class="text-xs text-gray-400 mt-1">—</p>
                         </td>
                         <td v-if="canManage && isCentralView" class="p-3 text-center">
                             <div v-if="rowSelection[cfg.id]?.selected" class="mb-2">
