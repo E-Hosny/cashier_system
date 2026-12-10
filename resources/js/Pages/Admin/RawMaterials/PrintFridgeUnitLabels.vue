@@ -23,8 +23,7 @@
         :key="'preview-' + unit.id"
         class="border rounded-lg p-3 bg-white text-center shadow-sm"
       >
-        <p class="font-bold text-sm mb-1">{{ unit.product_name }}</p>
-        <p v-if="unit.size" class="text-xs text-gray-500 mb-1">{{ translateSize(unit.size) }}</p>
+        <p class="font-bold text-sm mb-1">{{ productLabel(unit) }}</p>
         <svg :ref="(el) => setPreviewRef(unit.id, el)" class="mx-auto max-w-full"></svg>
         <p class="font-mono text-xs mt-1 break-all">{{ unit.unit_code }}</p>
         <p class="text-xs text-gray-600 mt-1">{{ unit.coded_at }}</p>
@@ -36,11 +35,11 @@
       :key="'print-' + unit.id"
       class="label-print-area print-only sticker-label unit-sticker"
     >
-      <h2 class="sticker-title" dir="rtl">{{ shortName(unit.product_name) }}</h2>
+      <h2 class="sticker-title" dir="rtl">{{ shortName(productLabel(unit)) }}</h2>
       <div class="sticker-barcode-wrap" dir="ltr">
         <svg :ref="(el) => setPrintRef(unit.id, el)" class="sticker-barcode"></svg>
       </div>
-      <p class="sticker-code sticker-code-text" dir="rtl">{{ shortName(unit.product_name) }}</p>
+      <p class="sticker-code sticker-code-text" dir="rtl">{{ shortName(productLabel(unit)) }}</p>
       <p class="sticker-qty sticker-meta">{{ unit.coded_at }}</p>
     </div>
   </div>
@@ -70,9 +69,15 @@ export default {
   },
   methods: {
     translateSize,
+    productLabel(unit) {
+      const name = String(unit?.product_name || '').trim();
+      const size = unit?.size ? this.translateSize(unit.size) : '';
+      if (!size) return name;
+      return `${name} (${size})`;
+    },
     shortName(name) {
       const s = String(name || '');
-      return s.length > 22 ? s.slice(0, 22) + '…' : s;
+      return s.length > 26 ? s.slice(0, 26) + '…' : s;
     },
     setPreviewRef(id, el) {
       if (el) this.previewEls[id] = el;
