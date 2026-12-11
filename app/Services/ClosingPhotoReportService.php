@@ -457,13 +457,14 @@ class ClosingPhotoReportService
                     $rawCodes = $byConfigId[$config->id]['present_unit_codes'] ?? [];
                     if (! is_array($rawCodes)) {
                         throw ValidationException::withMessages([
-                            'fridge' => 'عند العجز يجب مسح أكواد الوحدات الموجودة فعليًا لمنتج «'
+                            'fridge' => 'عند العجز أدخل الأكواد القصيرة (4 أرقام) للوحدات الموجودة فعليًا لمنتج «'
                                 .($config->product?->name ?? '#'.$config->id).'».',
                         ]);
                     }
 
+                    // التقفيلة على الجوال: أكواد قصيرة 4 أرقام فقط (من الاستيكر)
                     $presentCodes = collect($rawCodes)
-                        ->map(fn ($c) => strtoupper(trim((string) $c)))
+                        ->map(fn ($c) => $barcodeService->normalizeShortCode($c))
                         ->filter()
                         ->unique()
                         ->values()
@@ -478,31 +479,39 @@ class ClosingPhotoReportService
 
                     if (count($presentCodes) !== $need) {
                         throw ValidationException::withMessages([
-                            'fridge' => '«'.($config->product?->name ?? 'منتج').'»: امسح بالضبط '
-                                .$need.' كود للوحدات الموجودة (مسحت '.count($presentCodes).').',
+                            'fridge' => '«'.($config->product?->name ?? 'منتج').'»: أدخل بالضبط '
+                                .$need.' كود قصير (4 أرقام) للموجود (أدخلت '.count($presentCodes).').',
                         ]);
                     }
 
-                    $stockByCode = $inStockUnits->keyBy(fn (FridgeUnitBarcode $u) => strtoupper($u->unit_code));
+                    $stockByShort = $inStockUnits
+                        ->filter(fn (FridgeUnitBarcode $u) => (bool) $barcodeService->normalizeShortCode($u->short_code))
+                        ->keyBy(fn (FridgeUnitBarcode $u) => $barcodeService->normalizeShortCode($u->short_code));
+
                     foreach ($presentCodes as $code) {
-                        if (! $stockByCode->has($code)) {
+                        if (! $stockByShort->has($code)) {
                             throw ValidationException::withMessages([
-                                'fridge' => 'الكود «'.$code.'» غير موجود ضمن وحدات «'
+                                'fridge' => 'الكود القصير «'.$code.'» غير موجود ضمن وحدات «'
                                     .($config->product?->name ?? '').'» المتبقية في التلاجة.',
                             ]);
                         }
                     }
 
-                    $missingUnits = $inStockUnits->filter(
-                        fn (FridgeUnitBarcode $u) => ! in_array(strtoupper($u->unit_code), $presentCodes, true)
-                    );
-                    $missingCodes = $missingUnits->pluck('unit_code')->values()->all();
+                    $missingUnits = $inStockUnits->filter(function (FridgeUnitBarcode $u) use ($presentCodes, $barcodeService) {
+                        $short = $barcodeService->normalizeShortCode($u->short_code);
+
+                        return ! $short || ! in_array($short, $presentCodes, true);
+                    });
+                    $missingCodes = $missingUnits
+                        ->map(fn (FridgeUnitBarcode $u) => $barcodeService->normalizeShortCode($u->short_code) ?: $u->unit_code)
+                        ->values()
+                        ->all();
 
                     foreach ($missingUnits as $unit) {
                         $unit->status = FridgeUnitBarcode::STATUS_SHORTAGE;
                         $unit->shortage_at = now();
                         $unit->shortage_by = $user->id;
-                        $unit->shortage_note = 'عجز تقفيلة — لم تُمسح الوحدة ضمن الموجود فعليًا';
+                        $unit->shortage_note = 'عجز تقفيلة — لم يُدخل الكود القصير ضمن الموجود فعليًا';
                         $unit->shortage_submission_id = $submission->id;
                         $unit->save();
                     }
@@ -642,17 +651,30 @@ class ClosingPhotoReportService
             ->get()
             ->keyBy(fn (BranchFridgeStock $s) => $s->product_id.'|'.($s->size ?? ''));
 
-        $unitCounts = FridgeUnitBarcode::query()
+        $inStockUnits = FridgeUnitBarcode::query()
             ->where('branch_id', $branchId)
             ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
             ->whereIn('fridge_product_config_id', $configs->pluck('id'))
-            ->selectRaw('fridge_product_config_id, COUNT(*) as qty')
+            ->get(['fridge_product_config_id', 'short_code']);
+
+        $unitCounts = $inStockUnits
             ->groupBy('fridge_product_config_id')
-            ->pluck('qty', 'fridge_product_config_id');
+            ->map->count();
+
+        $shortCodesByConfig = $inStockUnits
+            ->groupBy('fridge_product_config_id')
+            ->map(function ($units) use ($barcodeService) {
+                return $units
+                    ->map(fn (FridgeUnitBarcode $u) => $barcodeService->normalizeShortCode($u->short_code))
+                    ->filter()
+                    ->unique()
+                    ->values()
+                    ->all();
+            });
 
         $savedByConfig = collect($submission?->fridgeCounts ?? [])->keyBy('fridge_product_config_id');
 
-        $products = $configs->map(function (FridgeProductConfig $config) use ($stocks, $savedByConfig, $unitCounts, $barcodeService, $tenant) {
+        $products = $configs->map(function (FridgeProductConfig $config) use ($stocks, $savedByConfig, $unitCounts, $shortCodesByConfig, $barcodeService, $tenant) {
             $key = $config->product_id.'|'.($config->size ?? '');
             $requiresBarcode = $barcodeService->configRequiresUnitBarcode($config, $tenant);
             $registered = $requiresBarcode
@@ -667,6 +689,9 @@ class ClosingPhotoReportService
                 'size' => $config->size ?? '',
                 'registered_qty' => $registered,
                 'require_unit_barcode' => $requiresBarcode,
+                'available_short_codes' => $requiresBarcode
+                    ? array_values($shortCodesByConfig->get($config->id) ?? [])
+                    : [],
                 'exclude_from_closing_count' => (bool) $config->exclude_from_closing_count,
                 'actual_qty' => $saved ? (float) $saved->actual_qty : null,
                 'system_qty_at_count' => $saved ? (float) $saved->system_qty : null,

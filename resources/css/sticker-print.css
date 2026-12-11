@@ -135,6 +135,28 @@
         display: block !important;
     }
 
+    /* الرقم الرباعي البديل — واضح للقراءة اليدوية من الاستيكر */
+    .sticker-short-code,
+    .label-print-area .sticker-short-code,
+    .unit-sticker .sticker-short-code {
+        width: 100% !important;
+        font-size: 11pt !important;
+        font-weight: 800 !important;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+        line-height: 1 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        text-align: center !important;
+        letter-spacing: 1.6px !important;
+        display: block !important;
+        direction: ltr !important;
+    }
+
+    .unit-labels-page .unit-sticker .sticker-barcode,
+    .unit-labels-page .unit-sticker .sticker-barcode-wrap > svg {
+        max-height: 10mm !important;
+    }
+
     /* إخفاء واجهة التطبيق عند طباعة الاستيكر من صفحة المواد الخام */
     .raw-materials-page > *:not(.sticker-print-sheet) {
         display: none !important;

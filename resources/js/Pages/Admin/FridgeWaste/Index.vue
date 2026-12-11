@@ -20,11 +20,13 @@ const search = ref('');
 const showOldOnly = ref(false);
 const expandedGroups = ref({});
 const scanCode = ref('');
+const shortCode = ref('');
 const scanNote = ref('');
 const scanLoading = ref(false);
 const scanError = ref('');
 const scanSuccess = ref('');
 const scanInput = ref(null);
+const shortInput = ref(null);
 let scanTimer = null;
 
 const filteredGroups = computed(() => {
@@ -33,7 +35,7 @@ const filteredGroups = computed(() => {
         if (showOldOnly.value && (g.age_days == null || g.age_days < 1)) return false;
         if (!q) return true;
         const hay = `${g.product_name} ${translateSize(g.size)} ${g.coded_at} ${(g.units || [])
-            .map((u) => u.unit_code)
+            .map((u) => `${u.unit_code} ${u.short_code || ''}`)
             .join(' ')}`.toLowerCase();
         return hay.includes(q);
     });
@@ -46,10 +48,10 @@ watch(
     }
 );
 
-function focusScan(message = '') {
+function focusScan(message = '', source = 'barcode') {
     if (message) scanError.value = message;
     nextTick(() => {
-        const el = scanInput.value;
+        const el = source === 'short' ? shortInput.value : scanInput.value;
         if (el) {
             el.focus();
             el.select?.();
@@ -67,17 +69,39 @@ function clearScanTimer() {
 function onScanInput() {
     clearScanTimer();
     const code = String(scanCode.value || '').trim().toUpperCase();
-    if (code.length < 4) return;
+    const looksComplete = /^FU[A-Z0-9]{8,}$/i.test(code) || code.length >= 10;
+    if (!looksComplete) return;
     scanTimer = setTimeout(() => {
         submitScan();
     }, 120);
 }
 
+function onShortInput() {
+    shortCode.value = String(shortCode.value || '').replace(/\D/g, '').slice(0, 4);
+    if (shortCode.value.length === 4) {
+        submitShortScan();
+    }
+}
+
+function submitShortScan() {
+    const code = String(shortCode.value || '').replace(/\D/g, '').slice(0, 4);
+    if (code.length !== 4) return;
+    shortCode.value = '';
+    submitScanWithCode(code, 'short');
+}
+
 async function submitScan() {
     clearScanTimer();
-    if (scanLoading.value) return;
-    const code = String(scanCode.value || '').trim().toUpperCase();
+    const code = String(scanCode.value || '').trim();
     if (!code) return;
+    scanCode.value = '';
+    await submitScanWithCode(code, 'barcode');
+}
+
+async function submitScanWithCode(code, source = 'barcode') {
+    if (scanLoading.value) return;
+    const scanValue = String(code || '').trim();
+    if (!scanValue) return;
 
     scanLoading.value = true;
     scanError.value = '';
@@ -87,21 +111,20 @@ async function submitScan() {
         const res = await axios.post(
             route('admin.fridge-waste.store'),
             {
-                unit_code: code,
+                unit_code: scanValue,
                 note: scanNote.value || null,
             },
             {
                 headers: { Accept: 'application/json' },
             }
         );
-        scanSuccess.value = res.data?.message || 'تم تسجيل الهالك.';
-        scanCode.value = '';
+        const short = res.data?.short_code ? ` · ${res.data.short_code}` : '';
+        scanSuccess.value = res.data?.message || `تم تسجيل الهالك${short}.`;
         router.reload({ preserveScroll: true });
-        focusScan();
+        focusScan('', source);
     } catch (err) {
         scanError.value = err?.response?.data?.message || 'تعذر تسجيل هالك هذه الوحدة.';
-        scanCode.value = '';
-        focusScan(scanError.value);
+        focusScan(scanError.value, source);
     } finally {
         scanLoading.value = false;
     }
@@ -167,10 +190,11 @@ onUnmounted(() => clearScanTimer());
                     {{ flashError }}
                 </div>
 
-                <!-- مسح باركود الوحدة — إلزامي لتسجيل الهالك -->
+                <!-- مسح باركود الوحدة أو الرقم الرباعي — لتسجيل الهالك -->
                 <div class="rounded-2xl border-2 border-rose-300 bg-rose-50 p-4 sm:p-5 space-y-3 shadow-sm">
                     <div>
-                        <h3 class="font-black text-rose-950 text-lg">مسح باركود الوحدة للهالك</h3>
+                        <h3 class="font-black text-rose-950 text-lg">تسجيل هالك وحدة التلاجة</h3>
+                        <p class="text-xs text-rose-800 mt-1">امسح الباركود، أو اكتب الرقم الرباعي من الاستيكر.</p>
                     </div>
                     <div class="flex flex-col sm:flex-row gap-2">
                         <input
@@ -179,17 +203,32 @@ onUnmounted(() => clearScanTimer());
                             type="text"
                             autocomplete="off"
                             autocapitalize="characters"
-                            placeholder="امسح باركود الوحدة هنا..."
+                            placeholder="امسح باركود الوحدة (FU…)"
                             class="flex-1 rounded-xl border-rose-300 text-base font-mono tracking-wide focus:border-rose-500 focus:ring-rose-500"
                             :disabled="scanLoading"
                             @input="onScanInput"
                             @keydown.enter.prevent="submitScan"
                         />
+                        <input
+                            ref="shortInput"
+                            v-model="shortCode"
+                            type="text"
+                            inputmode="numeric"
+                            pattern="[0-9]*"
+                            maxlength="4"
+                            autocomplete="off"
+                            placeholder="1234"
+                            title="بديل يدوي: الرقم الرباعي من الاستيكر"
+                            class="w-full sm:w-[5.5rem] rounded-xl border-rose-400 text-center text-xl font-black font-mono tracking-widest focus:border-rose-500 focus:ring-rose-500"
+                            :disabled="scanLoading"
+                            @input="onShortInput"
+                            @keydown.enter.prevent="submitShortScan"
+                        />
                         <button
                             type="button"
                             class="bg-rose-600 hover:bg-rose-700 text-white font-bold px-5 py-2.5 rounded-xl disabled:opacity-50"
-                            :disabled="scanLoading || !String(scanCode || '').trim()"
-                            @click="submitScan"
+                            :disabled="scanLoading || (!String(scanCode || '').trim() && String(shortCode || '').length !== 4)"
+                            @click="String(shortCode || '').length === 4 ? submitShortScan() : submitScan()"
                         >
                             {{ scanLoading ? 'جاري التسجيل...' : 'تسجيل هالك' }}
                         </button>
@@ -266,7 +305,9 @@ onUnmounted(() => clearScanTimer());
                                     :key="unit.id"
                                     class="rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-xs text-gray-800 break-all"
                                 >
-                                    {{ unit.unit_code }}
+                                    <span v-if="unit.short_code" class="font-black tracking-widest text-rose-800">{{ unit.short_code }}</span>
+                                    <span v-if="unit.short_code" class="text-gray-400 mx-1">·</span>
+                                    <span class="text-gray-600">{{ unit.unit_code }}</span>
                                 </div>
                             </div>
                         </div>
@@ -304,7 +345,11 @@ onUnmounted(() => clearScanTimer());
                                         <span v-if="row.size" class="text-gray-500">· {{ translateSize(row.size) }}</span>
                                     </td>
                                     <td class="px-3 py-2 font-mono text-gray-700">{{ row.coded_at || '—' }}</td>
-                                    <td class="px-3 py-2 font-mono text-xs text-gray-600">{{ row.unit_code }}</td>
+                                    <td class="px-3 py-2 font-mono text-xs text-gray-600">
+                                        <span v-if="row.short_code" class="font-black tracking-widest text-rose-800">{{ row.short_code }}</span>
+                                        <span v-if="row.short_code" class="text-gray-400 mx-1">·</span>
+                                        {{ row.unit_code }}
+                                    </td>
                                     <td class="px-3 py-2 text-gray-700">{{ row.wasted_at || '—' }}</td>
                                     <td class="px-3 py-2 text-gray-700">{{ row.wasted_by_name || '—' }}</td>
                                     <td class="px-3 py-2 text-gray-500">{{ row.waste_note || '—' }}</td>

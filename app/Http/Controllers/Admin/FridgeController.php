@@ -992,6 +992,7 @@ class FridgeController extends Controller
             'units' => $units->map(fn (FridgeUnitBarcode $u) => [
                 'id' => $u->id,
                 'unit_code' => $u->unit_code,
+                'short_code' => $u->short_code,
                 'product_name' => $u->product?->name ?? '—',
                 'size' => $u->size,
                 'coded_at' => $u->coded_at?->format('Y-m-d') ?? $u->created_at?->format('Y-m-d'),

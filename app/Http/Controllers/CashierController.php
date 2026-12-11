@@ -157,18 +157,25 @@ class CashierController extends Controller
             'unit_code' => 'required|string|max:64',
         ]);
 
-        $code = strtoupper(trim($data['unit_code']));
+        $code = trim($data['unit_code']);
         $branchId = BranchContext::requireId();
+        $barcodeService = app(FridgeUnitBarcodeService::class);
 
-        $unit = FridgeUnitBarcode::query()
-            ->with('product:id,name,category_id,size_variants,image')
-            ->where('unit_code', $code)
-            ->where('tenant_id', $tenant->id)
-            ->first();
+        $unit = $barcodeService->findInStockUnitByScan($code, (int) $tenant->id, (int) $branchId);
+
+        if (! $unit && preg_match('/^FU[A-Z0-9]{8,}$/i', $code)) {
+            // باركود كامل معروف لكن خارج المخزون / فرع آخر
+            $unit = FridgeUnitBarcode::query()
+                ->where('tenant_id', $tenant->id)
+                ->where('unit_code', strtoupper($code))
+                ->first();
+        }
 
         if (! $unit) {
             return response()->json(['message' => 'كود الوحدة غير معروف.'], 422);
         }
+
+        $unit->loadMissing('product:id,name,category_id,size_variants,image');
 
         if ((int) $unit->branch_id !== (int) $branchId) {
             return response()->json(['message' => 'هذا الكود لا يخص فرع الكاشير الحالي.'], 422);
@@ -243,6 +250,7 @@ class CashierController extends Controller
             'unit' => [
                 'fridge_unit_barcode_id' => $unit->id,
                 'unit_code' => $unit->unit_code,
+                'short_code' => $unit->short_code,
                 'coded_at' => $unit->coded_at?->format('Y-m-d'),
                 'product_id' => $unit->product_id,
                 'category_id' => $product->category_id,

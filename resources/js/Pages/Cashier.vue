@@ -97,20 +97,34 @@
             class="rounded-xl border-2 border-cyan-400 bg-cyan-50 p-3 space-y-2"
           >
             <label class="block text-sm font-bold text-cyan-900">مسح باركود وحدة التلاجة</label>
-            <div class="flex gap-2">
+            <div class="flex gap-2 items-stretch">
               <input
                 ref="fridgeUnitScanInput"
                 v-model="fridgeUnitScanCode"
                 type="text"
                 autocomplete="off"
                 placeholder="امسح كود الوحدة (FU…) — يُضاف تلقائياً"
-                class="flex-1 p-3 border border-cyan-300 rounded-lg font-mono text-sm focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 bg-white"
+                class="flex-1 min-w-0 p-3 border border-cyan-300 rounded-lg font-mono text-sm focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 bg-white"
                 @keydown.enter.prevent="submitFridgeUnitScan"
                 @input="onFridgeUnitScanInput"
               />
+              <input
+                ref="fridgeUnitShortInput"
+                v-model="fridgeUnitShortCode"
+                type="text"
+                inputmode="numeric"
+                pattern="[0-9]*"
+                maxlength="4"
+                autocomplete="off"
+                placeholder="1234"
+                title="بديل يدوي: الرقم الرباعي من الاستيكر"
+                class="w-[4.75rem] shrink-0 p-3 border border-cyan-400 rounded-lg font-mono text-center text-base font-black tracking-widest focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 bg-white"
+                @keydown.enter.prevent="submitFridgeUnitShortCode"
+                @input="onFridgeUnitShortInput"
+              />
             </div>
             <p v-if="fridgeUnitScanError" class="text-sm text-rose-700 font-semibold">{{ fridgeUnitScanError }}</p>
-            <p v-else class="text-xs text-cyan-800">امسح الكود فقط — يُضاف للسلة تلقائياً ويمكن مسح عدة أكواد متتالية.</p>
+            <p v-else class="text-xs text-cyan-800">امسح الباركود، أو اكتب الرقم الرباعي من الاستيكر لو الماسح عطلان.</p>
           </div>
           <input 
             v-model="searchQuery" 
@@ -787,6 +801,7 @@ export default {
       showFridgeView: false,
       selectedFridgeCategoryId: null,
       fridgeUnitScanCode: '',
+      fridgeUnitShortCode: '',
       fridgeUnitScanLoading: false,
       fridgeUnitScanError: '',
       fridgeUnitScanTimer: null,
@@ -1119,10 +1134,12 @@ export default {
       }
       return true;
     },
-    focusFridgeUnitScan(message = '') {
-      this.fridgeUnitScanError = message || '';
+    focusFridgeUnitScan(message = '', source = 'barcode') {
+      if (message) this.fridgeUnitScanError = message;
       this.$nextTick(() => {
-        const el = this.$refs.fridgeUnitScanInput;
+        const el = source === 'short'
+          ? this.$refs.fridgeUnitShortInput
+          : this.$refs.fridgeUnitScanInput;
         if (el) {
           el.focus();
           el.select?.();
@@ -1145,15 +1162,33 @@ export default {
         this.submitFridgeUnitScan();
       }, 120);
     },
+    onFridgeUnitShortInput() {
+      this.fridgeUnitShortCode = String(this.fridgeUnitShortCode || '').replace(/\D/g, '').slice(0, 4);
+      if (this.fridgeUnitShortCode.length === 4) {
+        this.submitFridgeUnitShortCode();
+      }
+    },
+    submitFridgeUnitShortCode() {
+      const code = String(this.fridgeUnitShortCode || '').replace(/\D/g, '').slice(0, 4);
+      if (code.length !== 4) return;
+      this.fridgeUnitShortCode = '';
+      this.submitFridgeUnitScanWithCode(code, 'short');
+    },
     async submitFridgeUnitScan() {
       this.clearFridgeUnitScanTimer();
-      if (!this.fridgeBarcodeSaleEnabled || this.fridgeUnitScanLoading) return;
       const code = String(this.fridgeUnitScanCode || '').trim();
       if (!code) return;
+      this.fridgeUnitScanCode = '';
+      await this.submitFridgeUnitScanWithCode(code, 'barcode');
+    },
+    async submitFridgeUnitScanWithCode(code, source = 'barcode') {
+      if (!this.fridgeBarcodeSaleEnabled || this.fridgeUnitScanLoading) return;
+      const scanCode = String(code || '').trim();
+      if (!scanCode) return;
       this.fridgeUnitScanLoading = true;
       this.fridgeUnitScanError = '';
       try {
-        const res = await axios.post(route('cashier.scan-fridge-unit'), { unit_code: code });
+        const res = await axios.post(route('cashier.scan-fridge-unit'), { unit_code: scanCode });
         const unit = res.data?.unit;
         if (!unit) {
           throw new Error('empty');
@@ -1163,8 +1198,7 @@ export default {
         );
         if (already) {
           this.fridgeUnitScanError = 'هذا الكود موجود بالفعل في السلة.';
-          this.fridgeUnitScanCode = '';
-          this.focusFridgeUnitScan(this.fridgeUnitScanError);
+          this.focusFridgeUnitScan(this.fridgeUnitScanError, source);
           return;
         }
         this.rawCart.push({
@@ -1178,20 +1212,19 @@ export default {
           from_fridge: true,
           fridge_unit_barcode_id: unit.fridge_unit_barcode_id,
           unit_code: unit.unit_code,
+          short_code: unit.short_code || null,
           coded_at: unit.coded_at,
         });
-        this.fridgeUnitScanCode = '';
         this.fridgeUnitScanError = '';
         if (res.data?.fifo_warning) {
           this.fifoWarning = res.data.fifo_warning;
           this.showFifoWarningModal = true;
         } else {
-          this.focusFridgeUnitScan();
+          this.focusFridgeUnitScan(null, source);
         }
       } catch (err) {
         this.fridgeUnitScanError = err?.response?.data?.message || 'تعذر قراءة كود الوحدة.';
-        this.fridgeUnitScanCode = '';
-        this.focusFridgeUnitScan(this.fridgeUnitScanError);
+        this.focusFridgeUnitScan(this.fridgeUnitScanError, source);
       } finally {
         this.fridgeUnitScanLoading = false;
       }

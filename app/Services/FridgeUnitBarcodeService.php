@@ -76,6 +76,7 @@ class FridgeUnitBarcodeService
                     'product_id' => $config->product_id,
                     'size' => $config->size ?? '',
                     'unit_code' => $this->generateUnitCode(),
+                    'short_code' => $this->generateShortCode((int) $label->branch_id),
                     'coded_at' => $codedAt,
                     'printed_at' => null,
                     'status' => FridgeUnitBarcode::STATUS_IN_STOCK,
@@ -97,6 +98,81 @@ class FridgeUnitBarcodeService
         }
 
         return 'FU'.strtoupper(Str::random(10));
+    }
+
+    /**
+     * كود رقمي من 4 خانات — بديل يدوي للباركود (فريد بين وحدات in_stock لنفس الفرع).
+     */
+    public function generateShortCode(int $branchId): string
+    {
+        $used = FridgeUnitBarcode::query()
+            ->where('branch_id', $branchId)
+            ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
+            ->whereNotNull('short_code')
+            ->where('short_code', '!=', '')
+            ->pluck('short_code')
+            ->flip()
+            ->all();
+
+        for ($i = 0; $i < 80; $i++) {
+            $code = str_pad((string) random_int(0, 9999), 4, '0', STR_PAD_LEFT);
+            if (! isset($used[$code])) {
+                return $code;
+            }
+        }
+
+        for ($n = 0; $n <= 9999; $n++) {
+            $code = str_pad((string) $n, 4, '0', STR_PAD_LEFT);
+            if (! isset($used[$code])) {
+                return $code;
+            }
+        }
+
+        throw new \RuntimeException('لا تتوفر أكواد قصيرة متاحة لهذا الفرع (اكتملت 0000–9999 في المخزون).');
+    }
+
+    public function normalizeShortCode(mixed $value): ?string
+    {
+        $digits = preg_replace('/\D+/', '', (string) $value);
+        if ($digits === null || $digits === '') {
+            return null;
+        }
+
+        if (strlen($digits) > 4) {
+            $digits = substr($digits, -4);
+        }
+
+        return str_pad($digits, 4, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * ابحث عن وحدة in_stock بالباركود الكامل أو بالكود القصير (4 أرقام).
+     */
+    public function findInStockUnitByScan(string $raw, int $tenantId, int $branchId): ?FridgeUnitBarcode
+    {
+        $raw = strtoupper(trim($raw));
+        if ($raw === '') {
+            return null;
+        }
+
+        $query = FridgeUnitBarcode::query()
+            ->where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId);
+
+        if (preg_match('/^FU[A-Z0-9]{8,}$/', $raw)) {
+            return (clone $query)->where('unit_code', $raw)->first();
+        }
+
+        $short = $this->normalizeShortCode($raw);
+        if (! $short) {
+            return null;
+        }
+
+        return (clone $query)
+            ->where('short_code', $short)
+            ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
+            ->orderBy('id')
+            ->first();
     }
 
     /**

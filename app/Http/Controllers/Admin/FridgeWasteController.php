@@ -85,7 +85,10 @@ class FridgeWasteController extends Controller
         }
 
         $sizeLabel = $result['size'] !== '' ? ' ('.$result['size'].')' : '';
-        $message = 'تم تسجيل هالك الوحدة «'.$result['unit_code'].'» — '
+        $codeLabel = $result['short_code']
+            ? $result['short_code'].' / '.$result['unit_code']
+            : $result['unit_code'];
+        $message = 'تم تسجيل هالك الوحدة «'.$codeLabel.'» — '
             .$result['product_name'].$sizeLabel
             .($result['coded_at'] ? ' · تكويد '.$result['coded_at'] : '')
             .' وخصمها من مخزون التلاجة.';
@@ -94,6 +97,7 @@ class FridgeWasteController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => $message,
+                'short_code' => $result['short_code'] ?? null,
                 'unit' => $result,
             ]);
         }

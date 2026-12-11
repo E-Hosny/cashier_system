@@ -176,12 +176,13 @@ class ClosingShortageDemoSeeder extends Seeder
                         'product_id' => $config->product_id,
                         'size' => $config->size ?? '',
                         'unit_code' => $codes->generateUnitCode(),
+                        'short_code' => $codes->generateShortCode((int) $branch->id),
                         'coded_at' => $codedAt,
                         'printed_at' => $codedAt,
                         'status' => FridgeUnitBarcode::STATUS_IN_STOCK,
                         'branch_id' => $branch->id,
                     ]);
-                    $unitCodes[] = $unit->unit_code;
+                    $unitCodes[] = $unit->short_code.' ('.$unit->unit_code.')';
                 }
 
                 BranchFridgeStock::query()->updateOrCreate(
@@ -203,9 +204,9 @@ class ClosingShortageDemoSeeder extends Seeder
                     'in_stock' => $want,
                     'codes' => $unitCodes,
                     'hint' => match ($index) {
-                        0 => 'اكتب فعلي=3 ثم امسح أي 3 أكواد من القائمة — الباقيين يتسجلوا عجز',
-                        1 => 'اكتب فعلي=2 ثم امسح أي 2 أكواد — الباقيين عجز',
-                        default => 'اكتب فعلي=3 (بدون عجز) ولا تحتاج مسح',
+                        0 => 'اكتب فعلي=3 ثم أدخل أي 3 أرقام رباعية من القائمة — الباقيين عجز',
+                        1 => 'اكتب فعلي=2 ثم أدخل أي 2 رقم رباعي — الباقيين عجز',
+                        default => 'اكتب فعلي=3 (بدون عجز) ولا تحتاج إدخال أكواد',
                     },
                 ];
             }

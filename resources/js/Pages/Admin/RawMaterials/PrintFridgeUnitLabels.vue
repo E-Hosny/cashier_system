@@ -13,7 +13,7 @@
         كود السحب: <span class="font-mono">{{ labelCode }}</span> — {{ units.length }} ملصق
       </p>
       <p class="text-xs text-amber-800 mt-2">
-        كل ملصق يُلصق على قطعة فعلية في التلاجة. يظهر اسم المنتج وتاريخ التكويد تحت الباركود.
+        كل ملصق يُلصق على قطعة فعلية. الباركود للماسح، والرقم الرباعي بديل يدوي (كاشير/تقفيلة).
       </p>
     </div>
 
@@ -25,7 +25,8 @@
       >
         <p class="font-bold text-sm mb-1">{{ productLabel(unit) }}</p>
         <svg :ref="(el) => setPreviewRef(unit.id, el)" class="mx-auto max-w-full"></svg>
-        <p class="font-mono text-xs mt-1 break-all">{{ unit.unit_code }}</p>
+        <p class="font-black text-2xl tracking-widest text-gray-900 mt-1">{{ unit.short_code || '----' }}</p>
+        <p class="font-mono text-[10px] mt-0.5 break-all text-gray-500">{{ unit.unit_code }}</p>
         <p class="text-xs text-gray-600 mt-1">{{ unit.coded_at }}</p>
       </div>
     </div>
@@ -39,7 +40,7 @@
       <div class="sticker-barcode-wrap" dir="ltr">
         <svg :ref="(el) => setPrintRef(unit.id, el)" class="sticker-barcode"></svg>
       </div>
-      <p class="sticker-code sticker-code-text" dir="rtl">{{ shortName(productLabel(unit)) }}</p>
+      <p class="sticker-short-code" dir="ltr">{{ unit.short_code || '----' }}</p>
       <p class="sticker-qty sticker-meta">{{ unit.coded_at }}</p>
     </div>
   </div>

@@ -54,6 +54,7 @@ class FridgeWasteService
                     'units' => $units->map(fn (FridgeUnitBarcode $unit) => [
                         'id' => $unit->id,
                         'unit_code' => $unit->unit_code,
+                        'short_code' => $unit->short_code,
                         'coded_at' => optional($unit->coded_at)->toDateString(),
                     ])->values()->all(),
                 ];
@@ -80,6 +81,7 @@ class FridgeWasteService
                 'product_name' => $unit->product?->name ?? '—',
                 'size' => (string) ($unit->size ?? ''),
                 'unit_code' => $unit->unit_code,
+                'short_code' => $unit->short_code,
                 'coded_at' => optional($unit->coded_at)->toDateString(),
                 'wasted_at' => optional($unit->wasted_at)?->format('Y-m-d H:i'),
                 'wasted_by_name' => $unit->wastedByUser?->name,
@@ -96,11 +98,12 @@ class FridgeWasteService
     }
 
     /**
-     * تسجيل هالك لوحدة محددة بباركودها (FU) وخصمها من مخزون التلاجة.
+     * تسجيل هالك لوحدة بباركودها (FU) أو بالرقم الرباعي من الاستيكر.
      *
      * @return array{
      *   id: int,
      *   unit_code: string,
+     *   short_code: ?string,
      *   product_name: string,
      *   size: string,
      *   coded_at: ?string
@@ -113,9 +116,9 @@ class FridgeWasteService
         User $user,
         ?string $note = null
     ): array {
-        $code = strtoupper(trim($unitCode));
-        if ($code === '') {
-            throw new RuntimeException('أدخل أو امسح باركود الوحدة.');
+        $raw = trim($unitCode);
+        if ($raw === '') {
+            throw new RuntimeException('أدخل باركود الوحدة أو الرقم الرباعي من الاستيكر.');
         }
 
         $note = $note !== null ? trim($note) : null;
@@ -123,20 +126,32 @@ class FridgeWasteService
             $note = null;
         }
 
-        return DB::transaction(function () use ($tenantId, $branchId, $code, $user, $note) {
-            $unit = FridgeUnitBarcode::query()
+        $barcodeService = app(FridgeUnitBarcodeService::class);
+
+        return DB::transaction(function () use ($tenantId, $branchId, $raw, $user, $note, $barcodeService) {
+            $upper = strtoupper($raw);
+            $short = $barcodeService->normalizeShortCode($raw);
+
+            $query = FridgeUnitBarcode::query()
                 ->with('product:id,name')
                 ->where('tenant_id', $tenantId)
-                ->where('unit_code', $code)
-                ->lockForUpdate()
-                ->first();
+                ->where('branch_id', $branchId);
+
+            if (preg_match('/^FU[A-Z0-9]{8,}$/', $upper)) {
+                $unit = (clone $query)->where('unit_code', $upper)->lockForUpdate()->first();
+            } elseif ($short) {
+                $unit = (clone $query)
+                    ->where('short_code', $short)
+                    ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->first();
+            } else {
+                $unit = null;
+            }
 
             if (! $unit) {
                 throw new RuntimeException('كود الوحدة غير معروف.');
-            }
-
-            if ((int) $unit->branch_id !== (int) $branchId) {
-                throw new RuntimeException('هذا الكود لا يخص فرع التلاجة الحالي.');
             }
 
             if ($unit->status === FridgeUnitBarcode::STATUS_WASTED) {
@@ -145,6 +160,10 @@ class FridgeWasteService
 
             if ($unit->status === FridgeUnitBarcode::STATUS_SOLD) {
                 throw new RuntimeException('هذه الوحدة تم بيعها مسبقاً ولا يمكن تسجيلها كهالك.');
+            }
+
+            if ($unit->status === FridgeUnitBarcode::STATUS_SHORTAGE) {
+                throw new RuntimeException('هذه الوحدة مسجّلة كعجز تقفيلة ولا يمكن تسجيلها كهالك.');
             }
 
             if ($unit->status !== FridgeUnitBarcode::STATUS_IN_STOCK) {
@@ -169,6 +188,7 @@ class FridgeWasteService
             return [
                 'id' => (int) $unit->id,
                 'unit_code' => $unit->unit_code,
+                'short_code' => $unit->short_code,
                 'product_name' => $unit->product?->name ?? '—',
                 'size' => (string) ($unit->size ?? ''),
                 'coded_at' => optional($unit->coded_at)->toDateString(),

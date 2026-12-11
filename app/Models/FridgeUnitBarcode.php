@@ -28,6 +28,7 @@ class FridgeUnitBarcode extends Model
         'product_id',
         'size',
         'unit_code',
+        'short_code',
         'coded_at',
         'printed_at',
         'status',

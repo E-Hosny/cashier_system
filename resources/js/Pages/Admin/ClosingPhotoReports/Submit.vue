@@ -221,7 +221,7 @@
                 <template v-if="!fridgeCounted">
                   1) اكتب العدد الموجود فعليًا في تلاجة
                   <strong>{{ branch.name }}</strong>.
-                  2) لو ظهر عجز في منتج بالباركود: امسح أكواد الوحدات الموجودة فقط — الباقي يُسجَّل
+                  2) لو ظهر عجز: أدخل الأرقام الرباعية من الاستيكر للوحدات الموجودة فقط — الباقي يُسجَّل
                   <strong class="text-red-700">عجز</strong>
                   (مش هالك).
                 </template>
@@ -277,7 +277,7 @@
                     <span v-if="item.unit_price">سعر الوحدة: {{ formatMoney(item.unit_price) }}</span>
                   </div>
                   <div v-if="(item.missing_unit_codes || []).length" class="mt-2 text-xs">
-                    <div class="font-semibold text-red-800 mb-1">أكواد العجز (الضائع):</div>
+                    <div class="font-semibold text-red-800 mb-1">أكواد العجز القصيرة (الضائع):</div>
                     <div class="flex flex-wrap gap-1">
                       <span
                         v-for="code in item.missing_unit_codes"
@@ -364,7 +364,7 @@
                 >
                   <template v-if="isPresentScanComplete(product)">
                     <div class="text-sm font-bold text-emerald-800">
-                      تم مسح {{ scanNeedCount(product) }} كود للموجود ✓
+                      تم إدخال {{ scanNeedCount(product) }} كود قصير للموجود ✓
                     </div>
                     <p class="text-xs text-emerald-900">
                       الباقي هيتسجل <strong>عجز</strong> (مش هالك). تقدر تشيل كود لو حابب تعدّل.
@@ -372,20 +372,22 @@
                   </template>
                   <template v-else>
                     <div class="text-sm font-bold text-red-800">
-                      امسح {{ scanNeedCount(product) }} كود للوحدات الموجودة الآن
+                      أدخل {{ scanNeedCount(product) }} رقم رباعي للموجود الآن
                     </div>
                     <p class="text-xs text-gray-600">
-                      مسحت {{ (product.present_unit_codes || []).length }} من {{ scanNeedCount(product) }}.
-                      الأكواد اللي مش هتتمسح هتتسجل <strong>عجز</strong> (مش هالك).
+                      أدخلت {{ (product.present_unit_codes || []).length }} من {{ scanNeedCount(product) }}.
+                      الرقم مكتوب كبير على الاستيكر — اللي مش هيتدخل هيتسجل <strong>عجز</strong>.
                     </p>
                     <input
                       :ref="(el) => setScanInputRef(product.config_id, el)"
                       v-model="product.scan_buffer"
                       type="text"
+                      inputmode="numeric"
+                      pattern="[0-9]*"
+                      maxlength="4"
                       autocomplete="off"
-                      autocapitalize="characters"
-                      class="w-full border rounded-lg px-3 py-2.5 font-mono text-sm"
-                      placeholder="امسح كود FU… يُضاف تلقائيًا"
+                      class="w-full border rounded-xl px-3 py-3 font-mono text-center text-2xl font-black tracking-[0.35em]"
+                      placeholder="••••"
                       :disabled="savingFridge"
                       @input="onPresentScanInput(product)"
                       @keydown.enter.prevent="addPresentCode(product)"
@@ -395,7 +397,7 @@
                     <span
                       v-for="(code, idx) in product.present_unit_codes"
                       :key="product.config_id + '-' + code"
-                      class="inline-flex items-center gap-1 font-mono text-xs bg-emerald-50 border border-emerald-200 text-emerald-900 px-2 py-1 rounded"
+                      class="inline-flex items-center gap-1 font-mono text-sm font-bold bg-emerald-50 border border-emerald-200 text-emerald-900 px-2.5 py-1 rounded-lg tracking-widest"
                     >
                       {{ code }}
                       <button type="button" class="text-red-600 font-bold" @click="removePresentCode(product, idx)">×</button>
@@ -752,6 +754,7 @@ export default {
           size: p.size || '',
           registered_qty: Number(p.registered_qty ?? 0),
           require_unit_barcode: !!p.require_unit_barcode,
+          available_short_codes: Array.isArray(p.available_short_codes) ? [...p.available_short_codes] : [],
           actual_qty: p.actual_qty === null || p.actual_qty === undefined ? null : Number(p.actual_qty),
           present_unit_codes: Array.isArray(p.present_unit_codes) ? [...p.present_unit_codes] : [],
           scan_buffer: '',
@@ -801,30 +804,40 @@ export default {
         delete this.presentScanTimers[configId];
       }
     },
+    normalizeShortCode(value) {
+      const digits = String(value || '').replace(/\D/g, '');
+      if (!digits) return '';
+      return digits.slice(-4).padStart(4, '0');
+    },
     onPresentScanInput(product) {
       this.clearPresentScanTimer(product.config_id);
-      const code = String(product.scan_buffer || '').trim().toUpperCase();
-      // الماسح يكتب بسرعة ثم يتوقف — بعد توقف قصير نضيف تلقائيًا
-      const looksComplete = /^FU[A-Z0-9]{8,}$/i.test(code) || code.length >= 10;
-      if (!looksComplete) return;
+      product.scan_buffer = String(product.scan_buffer || '').replace(/\D/g, '').slice(0, 4);
+      if (product.scan_buffer.length < 4) return;
       if (!this.presentScanTimers) this.presentScanTimers = {};
       this.presentScanTimers[product.config_id] = setTimeout(() => {
         this.addPresentCode(product);
-      }, 120);
+      }, 80);
     },
     addPresentCode(product) {
       this.clearPresentScanTimer(product.config_id);
-      const code = String(product.scan_buffer || '').trim().toUpperCase();
+      const code = this.normalizeShortCode(product.scan_buffer);
       product.scan_buffer = '';
-      if (!code) return;
+      if (!code || code.length !== 4) return;
       if (!this.needsPresentScan(product)) return;
       const need = this.scanNeedCount(product);
       if ((product.present_unit_codes || []).length >= need) {
-        this.errorMessage = `تم مسح العدد المطلوب (${need}) لهذا المنتج.`;
+        this.errorMessage = `تم إدخال العدد المطلوب (${need}) لهذا المنتج.`;
+        return;
+      }
+      const available = (product.available_short_codes || []).map((c) => this.normalizeShortCode(c));
+      if (!available.includes(code)) {
+        this.errorMessage = `الكود ${code} مش من وحدات «${product.product_name}» المتبقية في التلاجة.`;
+        this.statusMessage = null;
+        this.$nextTick(() => this.focusScanInput(product.config_id));
         return;
       }
       if ((product.present_unit_codes || []).includes(code)) {
-        this.errorMessage = `الكود ${code} ممسوح بالفعل.`;
+        this.errorMessage = `الكود ${code} مُدخل بالفعل.`;
         this.$nextTick(() => this.focusScanInput(product.config_id));
         return;
       }

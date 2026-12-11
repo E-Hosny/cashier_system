@@ -88,6 +88,7 @@ class FridgeAgeMonitorDemoSeeder extends Seeder
                                 'product_id' => $config->product_id,
                                 'size' => $config->size ?? '',
                                 'unit_code' => $codes->generateUnitCode(),
+                                'short_code' => $codes->generateShortCode((int) $branch->id),
                                 'coded_at' => $codedAt,
                                 'printed_at' => $codedAt,
                                 'status' => FridgeUnitBarcode::STATUS_IN_STOCK,
