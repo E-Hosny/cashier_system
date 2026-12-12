@@ -221,7 +221,8 @@
                 <template v-if="!fridgeCounted">
                   1) اكتب العدد الموجود فعليًا في تلاجة
                   <strong>{{ branch.name }}</strong>.
-                  2) لو ظهر عجز: أدخل الأرقام الرباعية من الاستيكر للوحدات الموجودة فقط — الباقي يُسجَّل
+                  2) لو ظهر عجز وجزء موجود: أدخل الأرقام الرباعية للموجود فقط.
+                  لو الفعلي صفر: عجز كامل تلقائي بدون أكواد — يُسجَّل
                   <strong class="text-red-700">عجز</strong>
                   (مش هالك).
                 </template>
@@ -325,7 +326,7 @@
                 v-for="product in fridgeInputs"
                 :key="product.config_id"
                 class="border border-gray-200 rounded-xl p-3 space-y-2"
-                :class="needsPresentScan(product) ? 'border-red-300 bg-red-50/40' : ''"
+                :class="(needsPresentScan(product) || isFullShortage(product)) ? 'border-red-300 bg-red-50/40' : ''"
               >
                 <div class="flex items-start justify-between gap-2">
                   <div>
@@ -356,7 +357,21 @@
                 </div>
 
                 <div
-                  v-if="needsPresentScan(product)"
+                  v-if="isFullShortage(product)"
+                  class="rounded-lg border border-red-300 bg-red-50 p-3 space-y-1"
+                >
+                  <div class="text-sm font-bold text-red-800">
+                    عجز كامل — مفيش وحدات موجودة
+                  </div>
+                  <p class="text-xs text-red-900">
+                    كل الـ {{ formatQty(product.registered_qty) }} وحدة المسجّلة هتتسجل
+                    <strong>عجز</strong>
+                    تلقائيًا (مش هالك) — مش محتاج تدخل أي كود.
+                  </p>
+                </div>
+
+                <div
+                  v-else-if="needsPresentScan(product)"
                   class="rounded-lg border p-3 space-y-2"
                   :class="isPresentScanComplete(product)
                     ? 'border-emerald-300 bg-emerald-50'
@@ -763,7 +778,13 @@ export default {
     needsPresentScan(product) {
       if (!product?.require_unit_barcode) return false;
       const diff = this.liveDiff(product);
-      return diff !== null && diff < -0.0001;
+      // عجز جزئي فقط: فيه وحدات موجودة فعليًا محتاجة تعريف بالرقم الرباعي
+      return diff !== null && diff < -0.0001 && this.scanNeedCount(product) > 0;
+    },
+    isFullShortage(product) {
+      if (!product?.require_unit_barcode) return false;
+      const diff = this.liveDiff(product);
+      return diff !== null && diff < -0.0001 && this.scanNeedCount(product) === 0;
     },
     scanNeedCount(product) {
       const n = Number(product?.actual_qty);
@@ -771,9 +792,10 @@ export default {
       return Math.round(n);
     },
     isPresentScanComplete(product) {
-      return (product.present_unit_codes || []).length >= this.scanNeedCount(product)
-        && this.scanNeedCount(product) >= 0
-        && this.needsPresentScan(product);
+      const need = this.scanNeedCount(product);
+      return this.needsPresentScan(product)
+        && need > 0
+        && (product.present_unit_codes || []).length >= need;
     },
     onActualQtyChanged(product) {
       const need = this.scanNeedCount(product);

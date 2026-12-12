@@ -454,22 +454,6 @@ class ClosingPhotoReportService
                 $missingCodes = [];
 
                 if ($requiresBarcode && $diffQty < -0.0001) {
-                    $rawCodes = $byConfigId[$config->id]['present_unit_codes'] ?? [];
-                    if (! is_array($rawCodes)) {
-                        throw ValidationException::withMessages([
-                            'fridge' => 'عند العجز أدخل الأكواد القصيرة (4 أرقام) للوحدات الموجودة فعليًا لمنتج «'
-                                .($config->product?->name ?? '#'.$config->id).'».',
-                        ]);
-                    }
-
-                    // التقفيلة على الجوال: أكواد قصيرة 4 أرقام فقط (من الاستيكر)
-                    $presentCodes = collect($rawCodes)
-                        ->map(fn ($c) => $barcodeService->normalizeShortCode($c))
-                        ->filter()
-                        ->unique()
-                        ->values()
-                        ->all();
-
                     $need = (int) round($actualQty);
                     if ($need < 0) {
                         throw ValidationException::withMessages([
@@ -477,41 +461,69 @@ class ClosingPhotoReportService
                         ]);
                     }
 
-                    if (count($presentCodes) !== $need) {
-                        throw ValidationException::withMessages([
-                            'fridge' => '«'.($config->product?->name ?? 'منتج').'»: أدخل بالضبط '
-                                .$need.' كود قصير (4 أرقام) للموجود (أدخلت '.count($presentCodes).').',
-                        ]);
-                    }
-
-                    $stockByShort = $inStockUnits
-                        ->filter(fn (FridgeUnitBarcode $u) => (bool) $barcodeService->normalizeShortCode($u->short_code))
-                        ->keyBy(fn (FridgeUnitBarcode $u) => $barcodeService->normalizeShortCode($u->short_code));
-
-                    foreach ($presentCodes as $code) {
-                        if (! $stockByShort->has($code)) {
+                    // عجز كامل (الفعلي = 0): كل الوحدات عجز — بدون طلب أكواد موجود
+                    if ($need === 0) {
+                        $presentCodes = [];
+                        $missingUnits = $inStockUnits;
+                        $missingCodes = $missingUnits
+                            ->map(fn (FridgeUnitBarcode $u) => $barcodeService->normalizeShortCode($u->short_code) ?: $u->unit_code)
+                            ->values()
+                            ->all();
+                    } else {
+                        $rawCodes = $byConfigId[$config->id]['present_unit_codes'] ?? [];
+                        if (! is_array($rawCodes)) {
                             throw ValidationException::withMessages([
-                                'fridge' => 'الكود القصير «'.$code.'» غير موجود ضمن وحدات «'
-                                    .($config->product?->name ?? '').'» المتبقية في التلاجة.',
+                                'fridge' => 'عند العجز أدخل الأكواد القصيرة (4 أرقام) للوحدات الموجودة فعليًا لمنتج «'
+                                    .($config->product?->name ?? '#'.$config->id).'».',
                             ]);
                         }
+
+                        // التقفيلة على الجوال: أكواد قصيرة 4 أرقام فقط (من الاستيكر)
+                        $presentCodes = collect($rawCodes)
+                            ->map(fn ($c) => $barcodeService->normalizeShortCode($c))
+                            ->filter()
+                            ->unique()
+                            ->values()
+                            ->all();
+
+                        if (count($presentCodes) !== $need) {
+                            throw ValidationException::withMessages([
+                                'fridge' => '«'.($config->product?->name ?? 'منتج').'»: أدخل بالضبط '
+                                    .$need.' كود قصير (4 أرقام) للموجود (أدخلت '.count($presentCodes).').',
+                            ]);
+                        }
+
+                        $stockByShort = $inStockUnits
+                            ->filter(fn (FridgeUnitBarcode $u) => (bool) $barcodeService->normalizeShortCode($u->short_code))
+                            ->keyBy(fn (FridgeUnitBarcode $u) => $barcodeService->normalizeShortCode($u->short_code));
+
+                        foreach ($presentCodes as $code) {
+                            if (! $stockByShort->has($code)) {
+                                throw ValidationException::withMessages([
+                                    'fridge' => 'الكود القصير «'.$code.'» غير موجود ضمن وحدات «'
+                                        .($config->product?->name ?? '').'» المتبقية في التلاجة.',
+                                ]);
+                            }
+                        }
+
+                        $missingUnits = $inStockUnits->filter(function (FridgeUnitBarcode $u) use ($presentCodes, $barcodeService) {
+                            $short = $barcodeService->normalizeShortCode($u->short_code);
+
+                            return ! $short || ! in_array($short, $presentCodes, true);
+                        });
+                        $missingCodes = $missingUnits
+                            ->map(fn (FridgeUnitBarcode $u) => $barcodeService->normalizeShortCode($u->short_code) ?: $u->unit_code)
+                            ->values()
+                            ->all();
                     }
-
-                    $missingUnits = $inStockUnits->filter(function (FridgeUnitBarcode $u) use ($presentCodes, $barcodeService) {
-                        $short = $barcodeService->normalizeShortCode($u->short_code);
-
-                        return ! $short || ! in_array($short, $presentCodes, true);
-                    });
-                    $missingCodes = $missingUnits
-                        ->map(fn (FridgeUnitBarcode $u) => $barcodeService->normalizeShortCode($u->short_code) ?: $u->unit_code)
-                        ->values()
-                        ->all();
 
                     foreach ($missingUnits as $unit) {
                         $unit->status = FridgeUnitBarcode::STATUS_SHORTAGE;
                         $unit->shortage_at = now();
                         $unit->shortage_by = $user->id;
-                        $unit->shortage_note = 'عجز تقفيلة — لم يُدخل الكود القصير ضمن الموجود فعليًا';
+                        $unit->shortage_note = $need === 0
+                            ? 'عجز تقفيلة كامل — العدد الفعلي صفر'
+                            : 'عجز تقفيلة — لم يُدخل الكود القصير ضمن الموجود فعليًا';
                         $unit->shortage_submission_id = $submission->id;
                         $unit->save();
                     }
