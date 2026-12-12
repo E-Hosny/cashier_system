@@ -236,7 +236,7 @@ class CashierController extends Controller
                         .' بينما ما زال بالتلاجة '
                         .$olderCount
                         .' وحدة أقدم (أقدمها '.$older->coded_at->format('Y-m-d')
-                        .'). يُفضَّل بيع الأقدم أولاً حتى لا يفسد.',
+                        .'). يُفضَّل بيع الأقدم أولاً حتى لا يفسد، وحط الأقدم في مقدمة التلاجة.',
                     'product_name' => $product->name,
                     'scanned_coded_at' => $scannedDate,
                     'oldest_coded_at' => $older->coded_at->format('Y-m-d'),
