@@ -497,6 +497,14 @@ const canEditBranchStock = computed(() => {
     return !props.isCentralView && roles.includes('super admin');
 });
 
+function canManuallyEditStock(cfg) {
+    // مع تفعيل البيع بالباركود: المخزون يُحسب من وحدات in_stock ولا يُعدَّل يدويًا
+    if (props.fridgeBarcodeSaleEnabled && !cfg?.exclude_from_barcode_sale) {
+        return false;
+    }
+    return true;
+}
+
 const canToggleClosingExclusion = computed(() => {
     const roles = page.props?.auth?.user?.roles || [];
     return props.isCentralView && roles.includes('super admin');
@@ -813,7 +821,7 @@ function formatSalesQty(n) {
                     <button type="button" class="btn-amber text-xs" @click="archiveConfig(cfg.id)">أرشفة</button>
                 </div>
 
-                <div v-if="canEditBranchStock" class="mt-3 flex flex-wrap gap-2 justify-end">
+                <div v-if="canEditBranchStock && canManuallyEditStock(cfg)" class="mt-3 flex flex-wrap gap-2 justify-end">
                     <template v-if="branchStockEdit.configId === cfg.id">
                         <input
                             v-model.number="branchStockEdit.quantity"
@@ -826,6 +834,12 @@ function formatSalesQty(n) {
                     </template>
                     <button v-else type="button" class="btn-yellow text-xs" @click="startBranchStockEdit(cfg)">تعديل المخزون</button>
                 </div>
+                <p
+                    v-else-if="canEditBranchStock && !canManuallyEditStock(cfg)"
+                    class="mt-2 text-[11px] text-cyan-800 font-semibold text-left"
+                >
+                    المخزون من باركود الوحدات (تلقائي)
+                </p>
             </div>
             <div v-if="!configs.length" class="p-8 text-center text-gray-500 bg-white rounded-xl border border-gray-200">لا توجد منتجات مُعرَّفة للتلاجة بعد.</div>
         </div>
@@ -961,7 +975,7 @@ function formatSalesQty(n) {
                             </div>
                         </td>
                         <td v-if="canEditBranchStock" class="p-3 text-center whitespace-nowrap">
-                            <template v-if="branchStockEdit.configId === cfg.id">
+                            <template v-if="canManuallyEditStock(cfg) && branchStockEdit.configId === cfg.id">
                                 <input
                                     v-model.number="branchStockEdit.quantity"
                                     type="number"
@@ -978,7 +992,15 @@ function formatSalesQty(n) {
                                 </button>
                                 <button type="button" class="btn-gray text-xs mr-1" @click="cancelBranchStockEdit">إلغاء</button>
                             </template>
-                            <button v-else type="button" class="btn-yellow text-xs" @click="startBranchStockEdit(cfg)">تعديل</button>
+                            <button
+                                v-else-if="canManuallyEditStock(cfg)"
+                                type="button"
+                                class="btn-yellow text-xs"
+                                @click="startBranchStockEdit(cfg)"
+                            >
+                                تعديل
+                            </button>
+                            <span v-else class="text-[11px] text-cyan-800 font-semibold">من الباركود</span>
                         </td>
                     </tr>
                     <tr v-if="!configs.length">

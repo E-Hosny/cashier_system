@@ -158,21 +158,36 @@ class FridgeController extends Controller
         $stocks = [];
         $stocksByBranch = [];
 
-        if ($branchId) {
-            $stockRows = BranchFridgeStock::query()
-                ->where('branch_id', $branchId)
+        $tenantId = (int) (auth()->user()?->tenant_id ?? 0);
+        $barcodeSaleEnabled = $tenantId > 0
+            && (bool) Tenant::query()->whereKey($tenantId)->value('fridge_barcode_sale_enabled');
+
+        $bfsRowsForBranch = function (int $bid): Collection {
+            return BranchFridgeStock::query()
+                ->where('branch_id', $bid)
                 ->get()
                 ->keyBy(fn (BranchFridgeStock $s) => $s->product_id.'|'.($s->size ?? ''));
+        };
 
-            $stocks = $configs->map(function (array $cfg) use ($stockRows) {
-                $key = $cfg['product_id'].'|'.($cfg['size'] ?? '');
-                $stock = $stockRows->get($key);
+        $qtyForConfig = function (array $cfg, int $bid, Collection $bfsRows) use ($barcodeSaleEnabled, $stockByProductSize): float {
+            $key = $cfg['product_id'].'|'.($cfg['size'] ?? '');
+            $usesBarcode = $barcodeSaleEnabled && empty($cfg['exclude_from_barcode_sale']);
+            if ($usesBarcode) {
+                return (float) ($stockByProductSize->get($key)?->get($bid) ?? 0);
+            }
 
+            return (float) ($bfsRows->get($key)?->quantity ?? 0);
+        };
+
+        if ($branchId) {
+            $stockRows = $bfsRowsForBranch((int) $branchId);
+
+            $stocks = $configs->map(function (array $cfg) use ($stockRows, $qtyForConfig, $branchId) {
                 return [
                     'product_id' => $cfg['product_id'],
                     'product_name' => $cfg['product_name'],
                     'size' => $cfg['size'],
-                    'quantity' => (float) ($stock?->quantity ?? 0),
+                    'quantity' => $qtyForConfig($cfg, (int) $branchId, $stockRows),
                 ];
             })->values()->all();
         } else {
@@ -182,21 +197,18 @@ class FridgeController extends Controller
                 ->get()
                 ->groupBy('branch_id');
 
-            $stocksByBranch = $branches->map(function (Branch $branch) use ($grouped, $configs) {
+            $stocksByBranch = $branches->map(function (Branch $branch) use ($grouped, $configs, $qtyForConfig) {
                 $stockRows = ($grouped[$branch->id] ?? collect())
                     ->keyBy(fn (BranchFridgeStock $s) => $s->product_id.'|'.($s->size ?? ''));
 
                 $items = $configs
-                    ->map(function (array $cfg) use ($stockRows) {
-                        $key = $cfg['product_id'].'|'.($cfg['size'] ?? '');
-                        $stock = $stockRows->get($key);
-
+                    ->map(function (array $cfg) use ($stockRows, $qtyForConfig, $branch) {
                         return [
                             'config_id' => $cfg['id'],
                             'product_id' => $cfg['product_id'],
                             'product_name' => $cfg['product_name'],
                             'size' => $cfg['size'],
-                            'quantity' => (float) ($stock?->quantity ?? 0),
+                            'quantity' => $qtyForConfig($cfg, (int) $branch->id, $stockRows),
                         ];
                     })
                     ->sortBy('product_name', SORT_NATURAL | SORT_FLAG_CASE)
@@ -535,6 +547,14 @@ class FridgeController extends Controller
         if (! $this->isCentralHub()) {
             return redirect()->route('admin.raw-materials.index', ['tab' => 'fridge'])
                 ->with('error', 'تعديل مخزون تلاجة الفرع متاح من العرض المركزي فقط.');
+        }
+
+        $tenant = $user->tenant;
+        if ($this->unitBarcodeService->configRequiresUnitBarcode($config, $tenant)) {
+            return redirect()->route('admin.raw-materials.index', [
+                'tab' => 'fridge',
+                'view_scope' => (string) $branch->id,
+            ])->with('error', 'هذا المنتج يُدار بباركود الوحدات — المخزون يُحدَّث تلقائيًا من الأكواد ولا يُعدَّل يدويًا.');
         }
 
         $data = $request->validate([
