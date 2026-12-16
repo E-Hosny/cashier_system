@@ -187,6 +187,9 @@ class OfferMatchingService
         $componentGroups = collect($components)->flatMap(function ($component) use ($bundleQty) {
             $fromFridge = ! empty($component['from_fridge']);
             $baseQty = (int) ($component['quantity'] ?? 1) * $bundleQty;
+            $barcodeId = ! empty($component['fridge_unit_barcode_id'])
+                ? (int) $component['fridge_unit_barcode_id']
+                : null;
 
             return [[
                 'product_id' => (int) $component['product_id'],
@@ -195,6 +198,7 @@ class OfferMatchingService
                 'quantity' => $baseQty,
                 'unit_price' => (float) ($component['unit_price'] ?? 0),
                 'from_fridge' => $fromFridge,
+                'fridge_unit_barcode_id' => $barcodeId,
             ]];
         });
 

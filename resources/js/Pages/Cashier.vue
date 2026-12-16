@@ -1476,18 +1476,22 @@ export default {
         product_id: Number(c.product_id),
         size: c.size || null,
         from_fridge: !!c.from_fridge,
+        fridge_unit_barcode_id: c.fridge_unit_barcode_id || null,
         quantity: Number(c.quantity) || 0,
       }));
 
       this.rawCart = this.rawCart
         .map((raw) => {
           if (raw.type === 'offer' || raw.required_addon_bundle_key) return raw;
-          const match = remaining.find((c) => (
-            Number(c.product_id) === Number(raw.product_id)
-            && (c.size || null) === (raw.size || null)
-            && !!c.from_fridge === !!raw.from_fridge
-            && c.quantity > 0
-          ));
+          const match = remaining.find((c) => {
+            if (c.quantity <= 0) return false;
+            if (c.fridge_unit_barcode_id || raw.fridge_unit_barcode_id) {
+              return Number(c.fridge_unit_barcode_id) === Number(raw.fridge_unit_barcode_id);
+            }
+            return Number(c.product_id) === Number(raw.product_id)
+              && (c.size || null) === (raw.size || null)
+              && !!c.from_fridge === !!raw.from_fridge;
+          });
           if (!match) return raw;
           const take = Math.min(Number(raw.quantity) || 0, match.quantity);
           match.quantity -= take;
@@ -1554,6 +1558,33 @@ export default {
         );
         alert(`منتجات التلاجة التالية تتطلب مسح باركود الوحدة قبل البيع:\n${names}\n\nاحذفها من السلة وامسح كود الوحدة (FU…).`);
         return;
+      }
+
+      // عروض تلقائية: تأكد أن مكوّنات التلاجة احتفظت بباركود الوحدة بعد التجميع
+      if (this.fridgeBarcodeSaleEnabled) {
+        const offerMissing = [];
+        for (const item of this.cart) {
+          if (item.type !== 'offer') continue;
+          for (const component of item.components || []) {
+            if (!component.from_fridge || component.fridge_unit_barcode_id) continue;
+            const entry = this.findFridgeConfigEntry(component.product_id, component.size);
+            const requires = entry ? entry.require_unit_barcode !== false : true;
+            if (requires) {
+              offerMissing.push(component.product_name || 'منتج ثلاجة');
+            }
+          }
+        }
+        if (offerMissing.length) {
+          const names = offerMissing.join('، ');
+          this.selectFridgeView();
+          this.focusFridgeUnitScan(
+            `العرض يفتقد باركود الوحدة لـ «${names}». امسح السلة وامسح أكواد FU من جديد.`
+          );
+          alert(
+            `تعذر إصدار الفاتورة لأن العرض لم يحتفظ بباركود وحدات التلاجة:\n${names}\n\nامسح السلة، حدّث الصفحة (Ctrl+Shift+R)، ثم امسح أكواد FU مرة أخرى.`
+          );
+          return;
+        }
       }
 
       this.isCheckoutLoading = true;
