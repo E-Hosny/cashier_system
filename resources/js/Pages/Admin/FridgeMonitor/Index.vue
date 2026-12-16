@@ -325,7 +325,7 @@ function scrollToWasteDetails() {
                                             v-for="unit in product.units"
                                             :key="unit.id"
                                             class="flex flex-col items-center"
-                                            :title="`${unit.unit_code} · ${unit.coded_at} · ${bucketLabel(unit.bucket)}`"
+                                            :title="`${unit.short_code ? unit.short_code + ' · ' : ''}${unit.unit_code} · ${unit.coded_at} · ${bucketLabel(unit.bucket)}`"
                                         >
                                             <svg
                                                 class="w-5 h-6 sm:w-6 sm:h-7 drop-shadow"
@@ -395,7 +395,13 @@ function scrollToWasteDetails() {
                                                 />
                                             </svg>
                                             <div class="min-w-0">
-                                                <div class="font-mono font-bold break-all">{{ unit.unit_code }}</div>
+                                                <div class="font-mono font-bold break-all flex flex-wrap items-center gap-1.5">
+                                                    <span
+                                                        v-if="unit.short_code"
+                                                        class="tracking-widest text-amber-900 bg-amber-100/80 border border-amber-200 rounded px-1.5 py-0.5"
+                                                    >{{ unit.short_code }}</span>
+                                                    <span>{{ unit.unit_code }}</span>
+                                                </div>
                                                 <div class="mt-1 font-semibold">تكويد: {{ unit.coded_at }}</div>
                                                 <div class="opacity-80">{{ bucketLabel(unit.bucket) }} · منذ {{ unit.age_days }} يوم</div>
                                             </div>
@@ -476,7 +482,11 @@ function scrollToWasteDetails() {
                                                 {{ bucketLabel(row.bucket) }}
                                             </span>
                                         </td>
-                                        <td class="px-3 py-2 font-mono text-xs text-gray-600">{{ row.unit_code }}</td>
+                                        <td class="px-3 py-2 font-mono text-xs text-gray-600">
+                                            <span v-if="row.short_code" class="font-black tracking-widest text-rose-800">{{ row.short_code }}</span>
+                                            <span v-if="row.short_code" class="text-gray-300 mx-1">·</span>
+                                            {{ row.unit_code }}
+                                        </td>
                                         <td class="px-3 py-2 text-gray-700 whitespace-nowrap">
                                             {{ row.wasted_at || '—' }}
                                             <span

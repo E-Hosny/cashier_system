@@ -318,14 +318,37 @@
                   <div
                     v-for="item in closing.summary.shortage_items"
                     :key="`sr-sh-${closing.branch_id}-${closing.closing_type}-${item.config_id}`"
-                    class="rounded-lg border border-red-200 bg-white p-2 text-xs flex flex-wrap justify-between gap-2"
+                    class="rounded-lg border border-red-200 bg-white p-2 text-xs space-y-1.5"
                   >
-                    <span class="font-semibold text-gray-900">
-                      {{ item.product_name }}
-                      <span v-if="item.size" class="text-gray-500 font-normal">({{ sizeToArabic(item.size) }})</span>
-                      — عجز {{ formatQty(Math.abs(item.diff_qty)) }}
-                    </span>
-                    <span class="text-red-700 font-bold">{{ formatMoney(Math.abs(item.diff_value || 0)) }}</span>
+                    <div class="flex flex-wrap justify-between gap-2">
+                      <span class="font-semibold text-gray-900">
+                        {{ item.product_name }}
+                        <span v-if="item.size" class="text-gray-500 font-normal">({{ sizeToArabic(item.size) }})</span>
+                        — عجز {{ formatQty(Math.abs(item.diff_qty)) }}
+                      </span>
+                      <span class="text-red-700 font-bold">{{ formatMoney(Math.abs(item.diff_value || 0)) }}</span>
+                    </div>
+                    <div
+                      v-if="(item.missing_units || []).length || (item.missing_unit_codes || []).length"
+                      class="flex flex-wrap gap-1"
+                    >
+                      <span
+                        v-for="(unit, uIdx) in (item.missing_units || [])"
+                        :key="`sr-miss-${closing.branch_id}-${item.config_id}-${uIdx}`"
+                        class="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-1.5 py-0.5 font-mono text-[11px] text-red-900"
+                      >
+                        <span v-if="unit.short_code" class="font-black tracking-widest">{{ unit.short_code }}</span>
+                        <span v-if="unit.short_code && unit.unit_code" class="text-red-300">·</span>
+                        <span v-if="unit.unit_code">{{ unit.unit_code }}</span>
+                      </span>
+                      <template v-if="!(item.missing_units || []).length">
+                        <span
+                          v-for="code in item.missing_unit_codes"
+                          :key="`sr-miss-code-${closing.branch_id}-${item.config_id}-${code}`"
+                          class="inline-flex rounded border border-red-200 bg-red-50 px-1.5 py-0.5 font-mono text-[11px] font-black tracking-widest text-red-900"
+                        >{{ code }}</span>
+                      </template>
+                    </div>
                   </div>
                 </div>
 

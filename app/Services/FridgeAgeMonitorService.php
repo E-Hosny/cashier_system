@@ -117,6 +117,7 @@ class FridgeAgeMonitorService
                     'product_name' => $unit->product?->name ?? '—',
                     'size' => ($unit->size ?? '') !== '' ? $unit->size : null,
                     'unit_code' => $unit->unit_code,
+                    'short_code' => $unit->short_code,
                     'coded_at' => $unit->coded_at?->format('Y-m-d'),
                     'age_days' => $this->ageDays($unit->coded_at, $today),
                     'bucket' => $this->bucketFor($unit->coded_at, $today),
@@ -181,6 +182,7 @@ class FridgeAgeMonitorService
                 'units' => $units->map(fn (FridgeUnitBarcode $u) => [
                     'id' => $u->id,
                     'unit_code' => $u->unit_code,
+                    'short_code' => $u->short_code,
                     'coded_at' => $u->coded_at?->format('Y-m-d'),
                     'age_days' => $this->ageDays($u->coded_at, $today),
                     'bucket' => $this->bucketFor($u->coded_at, $today),

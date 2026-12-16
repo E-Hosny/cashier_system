@@ -459,6 +459,7 @@ class ClosingPhotoReportService
 
                 $presentCodes = [];
                 $missingCodes = [];
+                $missingUnits = collect();
 
                 if ($requiresBarcode && $diffQty < -0.0001) {
                     $need = (int) round($actualQty);
@@ -472,10 +473,7 @@ class ClosingPhotoReportService
                     if ($need === 0) {
                         $presentCodes = [];
                         $missingUnits = $inStockUnits;
-                        $missingCodes = $missingUnits
-                            ->map(fn (FridgeUnitBarcode $u) => $barcodeService->normalizeShortCode($u->short_code) ?: $u->unit_code)
-                            ->values()
-                            ->all();
+                        $missingCodes = $this->codesForMissingUnits($missingUnits, $barcodeService);
                     } else {
                         $rawCodes = $byConfigId[$config->id]['present_unit_codes'] ?? [];
                         if (! is_array($rawCodes)) {
@@ -518,10 +516,7 @@ class ClosingPhotoReportService
 
                             return ! $short || ! in_array($short, $presentCodes, true);
                         });
-                        $missingCodes = $missingUnits
-                            ->map(fn (FridgeUnitBarcode $u) => $barcodeService->normalizeShortCode($u->short_code) ?: $u->unit_code)
-                            ->values()
-                            ->all();
+                        $missingCodes = $this->codesForMissingUnits($missingUnits, $barcodeService);
                     }
 
                     foreach ($missingUnits as $unit) {
@@ -586,6 +581,7 @@ class ClosingPhotoReportService
                     'diff_value' => $diffValue,
                     'present_unit_codes' => $presentCodes ?: [],
                     'missing_unit_codes' => $missingCodes,
+                    'missing_units' => $this->formatMissingUnits($missingUnits, $barcodeService),
                 ];
             }
 
@@ -859,16 +855,20 @@ class ClosingPhotoReportService
                 'diff_qty' => $saved ? (float) $saved->diff_qty : null,
                 'missing_unit_codes' => $saved?->missing_unit_codes ?? [],
                 'present_unit_codes' => $saved?->present_unit_codes ?? [],
+                'missing_units' => [],
             ];
         })->values()->all();
 
         $summary = null;
         if ($submission?->fridge_counted_at && $savedByConfig->isNotEmpty()) {
+            $missingUnitsByKey = $this->missingUnitsByProductSize((int) $submission->id);
             $summary = $this->buildFridgeSummaryFromRows(
-                $savedByConfig->map(function ($row) {
+                $savedByConfig->map(function ($row) use ($missingUnitsByKey) {
                     $product = $row->product ?? Product::query()->find($row->product_id);
                     $unitPrice = $this->unitPriceForProduct($product, $row->size ?? '');
                     $diffQty = (float) $row->diff_qty;
+                    $key = ((int) $row->product_id).'|'.((string) ($row->size ?? ''));
+                    $missingUnits = $missingUnitsByKey[$key] ?? $this->unitsFromStoredCodes($row->missing_unit_codes ?? []);
 
                     return [
                         'config_id' => $row->fridge_product_config_id,
@@ -881,6 +881,7 @@ class ClosingPhotoReportService
                         'diff_value' => round($diffQty * $unitPrice, 2),
                         'missing_unit_codes' => $row->missing_unit_codes ?? [],
                         'present_unit_codes' => $row->present_unit_codes ?? [],
+                        'missing_units' => $missingUnits,
                     ];
                 })
             );
@@ -968,10 +969,14 @@ class ClosingPhotoReportService
                     $counted = $submission?->fridge_counted_at !== null;
                     $summary = null;
                     if ($counted && $submission) {
+                        $missingUnitsByKey = $this->missingUnitsByProductSize((int) $submission->id);
                         $summary = $this->buildFridgeSummaryFromRows(
-                            $submission->fridgeCounts->map(function ($row) {
+                            $submission->fridgeCounts->map(function ($row) use ($missingUnitsByKey) {
                                 $unitPrice = $this->unitPriceForProduct($row->product, $row->size ?? '');
                                 $diffQty = (float) $row->diff_qty;
+                                $key = ((int) $row->product_id).'|'.((string) ($row->size ?? ''));
+                                $missingUnits = $missingUnitsByKey[$key]
+                                    ?? $this->unitsFromStoredCodes($row->missing_unit_codes ?? []);
 
                                 return [
                                     'config_id' => $row->fridge_product_config_id,
@@ -982,6 +987,9 @@ class ClosingPhotoReportService
                                     'diff_qty' => $diffQty,
                                     'unit_price' => $unitPrice,
                                     'diff_value' => round($diffQty * $unitPrice, 2),
+                                    'missing_unit_codes' => $row->missing_unit_codes ?? [],
+                                    'present_unit_codes' => $row->present_unit_codes ?? [],
+                                    'missing_units' => $missingUnits,
                                 ];
                             })
                         );
@@ -1021,6 +1029,80 @@ class ClosingPhotoReportService
     }
 
     /**
+     * @param  Collection<int, FridgeUnitBarcode>  $units
+     * @return list<string>
+     */
+    private function codesForMissingUnits(Collection $units, FridgeUnitBarcodeService $barcodeService): array
+    {
+        return $units
+            ->map(fn (FridgeUnitBarcode $u) => $barcodeService->normalizeShortCode($u->short_code) ?: $u->unit_code)
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @param  Collection<int, FridgeUnitBarcode>  $units
+     * @return list<array{unit_code: string, short_code: string|null}>
+     */
+    private function formatMissingUnits(Collection $units, FridgeUnitBarcodeService $barcodeService): array
+    {
+        return $units->map(function (FridgeUnitBarcode $u) use ($barcodeService) {
+            return [
+                'unit_code' => (string) $u->unit_code,
+                'short_code' => $barcodeService->normalizeShortCode($u->short_code),
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * وحدات العجز المرتبطة بتقفيلة، مجمّعة بمفتاح product_id|size.
+     *
+     * @return array<string, list<array{unit_code: string, short_code: string|null}>>
+     */
+    private function missingUnitsByProductSize(int $submissionId): array
+    {
+        if ($submissionId < 1) {
+            return [];
+        }
+
+        $barcodeService = app(FridgeUnitBarcodeService::class);
+
+        return FridgeUnitBarcode::query()
+            ->where('shortage_submission_id', $submissionId)
+            ->orderBy('id')
+            ->get(['unit_code', 'short_code', 'product_id', 'size'])
+            ->groupBy(fn (FridgeUnitBarcode $u) => ((int) $u->product_id).'|'.((string) ($u->size ?? '')))
+            ->map(fn (Collection $group) => $this->formatMissingUnits($group, $barcodeService))
+            ->all();
+    }
+
+    /**
+     * fallback للبيانات القديمة المخزّنة كأكواد قصيرة فقط.
+     *
+     * @param  array<int, mixed>  $codes
+     * @return list<array{unit_code: string|null, short_code: string|null}>
+     */
+    private function unitsFromStoredCodes(array $codes): array
+    {
+        $barcodeService = app(FridgeUnitBarcodeService::class);
+
+        return collect($codes)
+            ->filter(fn ($code) => filled($code))
+            ->map(function ($code) use ($barcodeService) {
+                $raw = trim((string) $code);
+                $short = $barcodeService->normalizeShortCode($raw);
+                $isUnitCode = str_starts_with(strtoupper($raw), 'FU');
+
+                return [
+                    'unit_code' => $isUnitCode ? strtoupper($raw) : null,
+                    'short_code' => $short ?: ($isUnitCode ? null : $raw),
+                ];
+            })
+            ->values()
+            ->all();
+    }
+
+    /**
      * @param  \Illuminate\Support\Collection<int, array<string, mixed>>  $rows
      * @return array<string, mixed>
      */
@@ -1040,6 +1122,11 @@ class ClosingPhotoReportService
                 ? (float) $row['diff_value']
                 : round($diffQty * $unitPrice, 2);
 
+            $missingUnits = array_values($row['missing_units'] ?? []);
+            if ($missingUnits === [] && ! empty($row['missing_unit_codes'])) {
+                $missingUnits = $this->unitsFromStoredCodes($row['missing_unit_codes']);
+            }
+
             $item = [
                 'config_id' => $row['config_id'] ?? null,
                 'product_name' => $row['product_name'] ?? '—',
@@ -1051,6 +1138,7 @@ class ClosingPhotoReportService
                 'diff_value' => $diffValue,
                 'missing_unit_codes' => array_values($row['missing_unit_codes'] ?? []),
                 'present_unit_codes' => array_values($row['present_unit_codes'] ?? []),
+                'missing_units' => $missingUnits,
             ];
 
             if ($diffQty > 0.0001) {

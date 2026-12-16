@@ -277,14 +277,28 @@
                     <span class="text-red-700 font-bold">العجز: {{ formatQty(Math.abs(item.diff_qty)) }}</span>
                     <span v-if="item.unit_price">سعر الوحدة: {{ formatMoney(item.unit_price) }}</span>
                   </div>
-                  <div v-if="(item.missing_unit_codes || []).length" class="mt-2 text-xs">
-                    <div class="font-semibold text-red-800 mb-1">أكواد العجز القصيرة (الضائع):</div>
+                  <div
+                    v-if="(item.missing_units || []).length || (item.missing_unit_codes || []).length"
+                    class="mt-2 text-xs"
+                  >
+                    <div class="font-semibold text-red-800 mb-1">أكواد العجز (الضائع):</div>
                     <div class="flex flex-wrap gap-1">
                       <span
-                        v-for="code in item.missing_unit_codes"
-                        :key="'miss-' + item.config_id + '-' + code"
-                        class="font-mono bg-red-50 border border-red-200 text-red-800 px-2 py-0.5 rounded"
-                      >{{ code }}</span>
+                        v-for="(unit, uIdx) in (item.missing_units || [])"
+                        :key="'miss-' + item.config_id + '-' + uIdx"
+                        class="inline-flex items-center gap-1 font-mono bg-red-50 border border-red-200 text-red-800 px-2 py-0.5 rounded"
+                      >
+                        <span v-if="unit.short_code" class="font-black tracking-widest">{{ unit.short_code }}</span>
+                        <span v-if="unit.short_code && unit.unit_code" class="text-red-300">·</span>
+                        <span v-if="unit.unit_code">{{ unit.unit_code }}</span>
+                      </span>
+                      <template v-if="!(item.missing_units || []).length">
+                        <span
+                          v-for="code in item.missing_unit_codes"
+                          :key="'miss-code-' + item.config_id + '-' + code"
+                          class="font-mono font-black tracking-widest bg-red-50 border border-red-200 text-red-800 px-2 py-0.5 rounded"
+                        >{{ code }}</span>
+                      </template>
                     </div>
                   </div>
                 </div>
