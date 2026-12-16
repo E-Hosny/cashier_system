@@ -163,14 +163,25 @@
             <!-- الوظيفة -->
             <div class="mb-4">
               <label class="block text-gray-700 text-sm font-bold mb-2">
-                الوظيفة
+                الوظيفة <span class="text-red-500">*</span>
               </label>
-              <input
+              <select
                 v-model="form.position"
-                type="text"
+                required
                 class="w-full p-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                placeholder="أدخل الوظيفة"
-              />
+              >
+                <option value="" disabled>اختر الوظيفة</option>
+                <option v-for="position in positions" :key="position" :value="position">
+                  {{ position }}
+                </option>
+              </select>
+              <p v-if="canManagePositions" class="text-xs text-gray-500 mt-1">
+                يمكنك إضافة وظائف جديدة من صفحة
+                <Link :href="route('admin.employees.positions.index')" class="text-blue-600 hover:underline">وظائف الموظفين</Link>.
+              </p>
+              <p v-else-if="positions.length === 0" class="text-xs text-amber-600 mt-1">
+                لا توجد وظائف بعد. اطلب من المسؤول إضافتها من شاشة وظائف الموظفين.
+              </p>
               <div v-if="errors.position" class="text-red-500 text-sm mt-1">{{ errors.position }}</div>
             </div>
 
@@ -300,6 +311,14 @@ export default {
     employees: {
       type: Array,
       default: () => [],
+    },
+    positions: {
+      type: Array,
+      default: () => [],
+    },
+    canManagePositions: {
+      type: Boolean,
+      default: false,
     },
     canManageAttendanceDependency: {
       type: Boolean,

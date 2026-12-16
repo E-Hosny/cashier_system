@@ -117,6 +117,12 @@ class PermissionCatalog
                     ['name' => 'employees.attendance', 'label' => 'تسجيل الحضور والانصراف', 'scope' => 'branch'],
                     ['name' => 'employees.attendance_settings', 'label' => 'إعدادات الحضور والجداول', 'scope' => 'branch'],
                     ['name' => 'employees.attendance_groups', 'label' => 'مجموعات الحضور', 'scope' => 'branch'],
+                    [
+                        'name' => 'employees.manage_positions',
+                        'label' => 'إدارة وظائف الموظفين',
+                        'scope' => 'either',
+                        'description' => 'إضافة وتعديل وحذف الوظائف الظاهرة في قائمة اختيار وظيفة الموظف',
+                    ],
                     ['name' => 'employees.salaries', 'label' => 'الرواتب والسحوبات', 'scope' => 'either'],
                     ['name' => 'employees.discounts', 'label' => 'إضافة خصومات', 'scope' => 'either', 'description' => 'إضافة خصم يدوي على الموظف'],
                     [
@@ -282,6 +288,7 @@ class PermissionCatalog
                 'employees.manage',
                 'employees.attendance',
                 'employees.attendance_settings',
+                'employees.manage_positions',
                 'employees.salaries',
                 'employees.discounts',
                 'feedback.view',
@@ -317,6 +324,7 @@ class PermissionCatalog
             'hr' => [
                 'employees.view',
                 'employees.discounts',
+                'employees.manage_positions',
                 'closing_photos.browse',
                 'closing_photos.shortages',
             ],

@@ -29,6 +29,7 @@ use App\Http\Controllers\Admin\FeedbackController as AdminFeedbackController;
 use App\Http\Controllers\Admin\JobApplicationController as AdminJobApplicationController;
 use App\Http\Controllers\Admin\DisplayScreenController;
 use App\Http\Controllers\Admin\AttendanceGroupController;
+use App\Http\Controllers\Admin\EmployeePositionController;
 use App\Http\Controllers\Admin\EmployeeAttendanceSettingsController;
 use App\Http\Controllers\Admin\BranchController;
 use App\Http\Controllers\Admin\TenantSettingsController;
@@ -384,6 +385,13 @@ Route::middleware([
             Route::post('/', [AttendanceGroupController::class, 'store'])->name('store');
             Route::put('/{attendanceGroup}', [AttendanceGroupController::class, 'update'])->name('update');
             Route::delete('/{attendanceGroup}', [AttendanceGroupController::class, 'destroy'])->name('destroy');
+        });
+
+        Route::middleware(['permission:employees.manage_positions'])->prefix('employees/positions')->name('admin.employees.positions.')->group(function () {
+            Route::get('/', [EmployeePositionController::class, 'index'])->name('index');
+            Route::post('/', [EmployeePositionController::class, 'store'])->name('store');
+            Route::put('/{position}', [EmployeePositionController::class, 'update'])->name('update');
+            Route::delete('/{position}', [EmployeePositionController::class, 'destroy'])->name('destroy');
         });
 
         Route::middleware(['permission:employees.attendance_settings'])->prefix('employees/attendance-settings')->name('admin.employees.attendance-settings.')->group(function () {

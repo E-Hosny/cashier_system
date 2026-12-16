@@ -13,6 +13,8 @@ use App\Models\ClosingPhotoReportShortageAnswer;
 use App\Models\ClosingPhotoReportSubmission;
 use App\Models\ClosingShortageCustomItem;
 use App\Models\ClosingShortageHiddenMaterial;
+use App\Models\Employee;
+use App\Models\EmployeeDiscount;
 use App\Models\FridgeProductConfig;
 use App\Models\FridgeUnitBarcode;
 use App\Models\Product;
@@ -383,8 +385,13 @@ class ClosingPhotoReportService
      * @param  array<int, array{config_id: int, actual_qty: float|int|string}>  $counts
      * @return array<string, mixed>
      */
-    public function saveFridgeCounts(ClosingPhotoReportSubmission $submission, array $counts, User $user): array
-    {
+    public function saveFridgeCounts(
+        ClosingPhotoReportSubmission $submission,
+        array $counts,
+        User $user,
+        ?int $shortageEmployeeId = null
+    ): array {
+
         if (! $this->arePhotosComplete($submission)) {
             throw ValidationException::withMessages([
                 'fridge' => 'يجب إكمال رفع صور التقفيلة أولاً قبل إدخال أعداد التلاجة.',
@@ -421,7 +428,7 @@ class ClosingPhotoReportService
         $tenant = Tenant::query()->find($submission->tenant_id);
         $barcodeService = app(FridgeUnitBarcodeService::class);
 
-        return DB::transaction(function () use ($submission, $configs, $byConfigId, $user, $tenant, $barcodeService) {
+        return DB::transaction(function () use ($submission, $configs, $byConfigId, $user, $tenant, $barcodeService, $shortageEmployeeId) {
             $stocks = BranchFridgeStock::query()
                 ->where('branch_id', $submission->branch_id)
                 ->get()
@@ -587,6 +594,28 @@ class ClosingPhotoReportService
                 ->whereNotIn('fridge_product_config_id', $configs->pluck('id'))
                 ->delete();
 
+            $summary = $this->buildFridgeSummaryFromRows(collect($saved));
+            $shortageAmount = (float) ($summary['shortage_value_total'] ?? 0);
+            $hasShortage = $shortageAmount >= 0.01
+                || collect($summary['shortage_items'] ?? [])->isNotEmpty();
+
+            $discountInfo = null;
+            if ($hasShortage) {
+                if (! $shortageEmployeeId) {
+                    throw ValidationException::withMessages([
+                        'shortage_employee_id' => 'يوجد عجز في التلاجة — يجب اختيار موظف الكاشير المسؤول عن الوردية.',
+                    ]);
+                }
+
+                $discountInfo = $this->applyFridgeShortageDiscount(
+                    $submission,
+                    $shortageEmployeeId,
+                    $shortageAmount,
+                    $summary,
+                    $user
+                );
+            }
+
             if (! $submission->submitted_by) {
                 $submission->submitted_by = $user->id;
             }
@@ -597,10 +626,121 @@ class ClosingPhotoReportService
 
             return [
                 'counts' => $saved,
-                'summary' => $this->buildFridgeSummaryFromRows(collect($saved)),
+                'summary' => $summary,
                 'fridge_counted_at' => optional($submission->fridge_counted_at)?->toDateTimeString(),
+                'shortage_discount' => $discountInfo,
             ];
         });
+    }
+
+    /**
+     * كل موظفي الفرع النشطين — لاختيار المسؤول عن عجز التقفيلة.
+     *
+     * @return list<array{id: int, name: string, position: ?string}>
+     */
+    public function shiftEmployeesForClosing(int $branchId, string $businessDate): array
+    {
+        return Employee::query()
+            ->where('branch_id', $branchId)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'name', 'position'])
+            ->map(fn (Employee $e) => [
+                'id' => (int) $e->id,
+                'name' => $e->name,
+                'position' => $e->position,
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @param  array<string, mixed>  $summary
+     * @return array{employee_id: int, employee_name: string, amount: float, discount_id: ?int, is_pending: bool, message: string}
+     */
+    private function applyFridgeShortageDiscount(
+        ClosingPhotoReportSubmission $submission,
+        int $employeeId,
+        float $shortageAmount,
+        array $summary,
+        User $user
+    ): array {
+        $employee = Employee::query()
+            ->where('branch_id', $submission->branch_id)
+            ->where('is_active', true)
+            ->find($employeeId);
+
+        if (! $employee) {
+            throw ValidationException::withMessages([
+                'shortage_employee_id' => 'الموظف المختار غير صالح لهذه الوردية/الفرع.',
+            ]);
+        }
+
+        $businessDate = optional($submission->business_date)?->toDateString()
+            ?: now()->toDateString();
+
+        $closingLabel = $this->typeLabel($submission->closing_type);
+        $shortageQty = (float) ($summary['shortage_total'] ?? 0);
+        $reason = sprintf(
+            'عجز جرد التلاجة — تقفيلة %s بتاريخ %s (كمية العجز: %s)',
+            $closingLabel,
+            $businessDate,
+            rtrim(rtrim(number_format($shortageQty, 4, '.', ''), '0'), '.')
+        );
+
+        $amount = round(max(0, $shortageAmount), 2);
+        $discount = null;
+        $isPending = false;
+
+        if ($amount >= 0.01) {
+            $discountDate = $businessDate;
+            if ($employee->isHourlySalary()) {
+                $hasAttendance = $employee->getAttendanceRecordsForBusinessDayAnchor($businessDate)->isNotEmpty();
+                if (! $hasAttendance) {
+                    $discountDate = null;
+                    $isPending = true;
+                }
+            }
+
+            $discount = EmployeeDiscount::create([
+                'employee_id' => $employee->id,
+                'discount_date' => $discountDate,
+                'amount' => $amount,
+                'reason' => $reason,
+                'source' => EmployeeDiscount::SOURCE_FRIDGE_SHORTAGE,
+                'created_by' => $user->id,
+                'tenant_id' => $submission->tenant_id,
+            ]);
+        }
+
+        $submission->fridge_shortage_employee_id = $employee->id;
+        $submission->fridge_shortage_discount_id = $discount?->id;
+        $submission->fridge_shortage_amount = $amount > 0 ? $amount : null;
+
+        if ($amount < 0.01) {
+            $message = 'تم تسجيل المسؤول عن العجز (قيمة العجز صفر — لم يُنشأ خصم مالي).';
+        } elseif ($isPending) {
+            $message = sprintf(
+                'تم تسجيل عجز بقيمة %.2f جنيه كخصم معلّق على الموظف «%s». سيُطبَّق مع أول حضور.',
+                $amount,
+                $employee->name
+            );
+        } else {
+            $message = sprintf(
+                'تم خصم %.2f جنيه تلقائيًا من الموظف «%s» بسبب عجز التلاجة.',
+                $amount,
+                $employee->name
+            );
+        }
+
+        return [
+            'employee_id' => (int) $employee->id,
+            'employee_name' => $employee->name,
+            'amount' => $amount,
+            'discount_id' => $discount?->id,
+            'is_pending' => $isPending,
+            'message' => $message,
+        ];
     }
 
     public function formPayload(Tenant $tenant, int $branchId, string $closingType, string $businessDate): array
@@ -617,6 +757,7 @@ class ClosingPhotoReportService
         $photosByItem = collect($submission?->photos ?? [])->keyBy('item_id');
         $fridge = $this->fridgePayload($tenant, $branchId, $submission);
         $shortages = $this->shortagesPayload($tenant, $closingType, $submission);
+        $shiftEmployees = $this->shiftEmployeesForClosing($branchId, $businessDate);
 
         $photosComplete = $submission ? $this->arePhotosComplete($submission) : false;
 
@@ -625,10 +766,15 @@ class ClosingPhotoReportService
                 'id' => $submission->id,
                 'completed_at' => optional($submission->completed_at)?->toDateTimeString(),
                 'fridge_counted_at' => optional($submission->fridge_counted_at)?->toDateTimeString(),
+                'fridge_shortage_employee_id' => $submission->fridge_shortage_employee_id,
+                'fridge_shortage_amount' => $submission->fridge_shortage_amount !== null
+                    ? (float) $submission->fridge_shortage_amount
+                    : null,
                 'shortages_completed_at' => optional($submission->shortages_completed_at)?->toDateTimeString(),
                 'is_complete' => $submission->isComplete(),
                 'photos_complete' => $photosComplete,
             ] : null,
+            'shift_employees' => $shiftEmployees,
             'items' => $items->map(function (ClosingPhotoReportItem $item) use ($photosByItem) {
                 $photo = $photosByItem->get($item->id);
 
@@ -694,12 +840,15 @@ class ClosingPhotoReportService
                 : (float) ($stocks->get($key)?->quantity ?? 0);
             $saved = $savedByConfig->get($config->id);
 
+            $unitPrice = $this->unitPriceForProduct($config->product, $config->size ?? '');
+
             return [
                 'config_id' => $config->id,
                 'product_id' => $config->product_id,
                 'product_name' => $config->product?->name ?? '—',
                 'size' => $config->size ?? '',
                 'registered_qty' => $registered,
+                'unit_price' => $unitPrice,
                 'require_unit_barcode' => $requiresBarcode,
                 'available_short_codes' => $requiresBarcode
                     ? array_values($shortCodesByConfig->get($config->id) ?? [])

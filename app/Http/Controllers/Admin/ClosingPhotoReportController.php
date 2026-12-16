@@ -538,6 +538,7 @@ class ClosingPhotoReportController extends Controller
             'items' => $payload['items'],
             'fridge' => $payload['fridge'],
             'shortages' => $payload['shortages'],
+            'shiftEmployees' => $payload['shift_employees'] ?? [],
             'canChooseType' => $user->can('closing_photos.settings'),
             'salesReportUrl' => route('admin.sales.report'),
         ]);
@@ -638,6 +639,7 @@ class ClosingPhotoReportController extends Controller
             'counts.*.actual_qty' => ['required', 'numeric'],
             'counts.*.present_unit_codes' => ['nullable', 'array'],
             'counts.*.present_unit_codes.*' => ['string', 'max:64'],
+            'shortage_employee_id' => ['nullable', 'integer', 'exists:employees,id'],
         ]);
 
         $branchId = BranchContext::id() ?: $user->branch_id;
@@ -651,10 +653,18 @@ class ClosingPhotoReportController extends Controller
             $user->id
         );
 
-        $result = $this->service->saveFridgeCounts($submission, $data['counts'], $user);
+        $result = $this->service->saveFridgeCounts(
+            $submission,
+            $data['counts'],
+            $user,
+            isset($data['shortage_employee_id']) ? (int) $data['shortage_employee_id'] : null
+        );
         $payload = $this->service->formPayload($tenant, (int) $branchId, $data['closing_type'], $data['business_date']);
 
         $message = 'تم حفظ أعداد التلاجة وتسوية المخزون.';
+        if (! empty($result['shortage_discount']['message'])) {
+            $message = $result['shortage_discount']['message'].' '.$message;
+        }
         if ($payload['submission']['is_complete'] ?? false) {
             $message .= ' اكتملت التقفيلة ويمكن فتح تقارير المبيعات.';
         } elseif ($payload['shortages']['required'] ?? false) {
@@ -669,6 +679,7 @@ class ClosingPhotoReportController extends Controller
                 'submission' => $payload['submission'],
                 'fridge' => $payload['fridge'],
                 'shortages' => $payload['shortages'],
+                'shift_employees' => $payload['shift_employees'] ?? [],
                 'is_complete' => (bool) ($payload['submission']['is_complete'] ?? false),
             ]);
         }

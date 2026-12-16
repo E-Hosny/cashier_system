@@ -8,6 +8,9 @@ use App\Models\ClosingPhotoReportFridgeCount;
 use App\Models\ClosingPhotoReportItem;
 use App\Models\ClosingPhotoReportPhoto;
 use App\Models\ClosingPhotoReportSubmission;
+use App\Models\Employee;
+use App\Models\EmployeeAttendance;
+use App\Models\EmployeeDiscount;
 use App\Models\FridgeProductConfig;
 use App\Models\FridgeUnitBarcode;
 use App\Models\Tenant;
@@ -19,7 +22,7 @@ use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * بيانات محلية لتجربة تقفيلة التلاجة مع عجز بالباركود.
+ * بيانات محلية لتجربة تقفيلة التلاجة مع عجز بالباركود + مودال خصم الموظف.
  * php artisan db:seed --class=ClosingShortageDemoSeeder
  */
 class ClosingShortageDemoSeeder extends Seeder
@@ -131,10 +134,70 @@ class ClosingShortageDemoSeeder extends Seeder
             );
 
             ClosingPhotoReportFridgeCount::query()->where('submission_id', $submission->id)->delete();
+
+            if ($submission->fridge_shortage_discount_id) {
+                EmployeeDiscount::query()->whereKey($submission->fridge_shortage_discount_id)->delete();
+            }
+
             $submission->fridge_counted_at = null;
+            $submission->fridge_shortage_employee_id = null;
+            $submission->fridge_shortage_discount_id = null;
+            $submission->fridge_shortage_amount = null;
             $submission->shortages_completed_at = null;
             $submission->completed_at = null;
             $submission->save();
+
+            // حضّر موظفين بحضور ليوم العمل عشان قائمة مودال العجز
+            $employees = Employee::query()
+                ->where('tenant_id', $tenant->id)
+                ->where('branch_id', $branch->id)
+                ->where('is_active', true)
+                ->orderBy('id')
+                ->take(3)
+                ->get();
+
+            if ($employees->isEmpty()) {
+                $employees = collect([
+                    Employee::create([
+                        'tenant_id' => $tenant->id,
+                        'branch_id' => $branch->id,
+                        'name' => 'كاشير تجريبي 1',
+                        'position' => 'كاشير',
+                        'hourly_rate' => 20,
+                        'salary_type' => Employee::SALARY_TYPE_HOURLY,
+                        'is_active' => true,
+                    ]),
+                    Employee::create([
+                        'tenant_id' => $tenant->id,
+                        'branch_id' => $branch->id,
+                        'name' => 'كاشير تجريبي 2',
+                        'position' => 'كاشير',
+                        'hourly_rate' => 22,
+                        'salary_type' => Employee::SALARY_TYPE_HOURLY,
+                        'is_active' => true,
+                    ]),
+                ]);
+            }
+
+            [$dayStart] = Employee::businessDayBoundsForAnchor($businessDate);
+            foreach ($employees as $i => $employee) {
+                if (! $employee->position) {
+                    $employee->update(['position' => 'كاشير']);
+                }
+
+                $exists = EmployeeAttendance::query()
+                    ->where('employee_id', $employee->id)
+                    ->whereBetween('checkin_time', Employee::businessDayBoundsForAnchor($businessDate))
+                    ->exists();
+
+                if (! $exists) {
+                    EmployeeAttendance::create([
+                        'employee_id' => $employee->id,
+                        'checkin_time' => $dayStart->copy()->addHours(2)->addMinutes($i * 5),
+                        'checkout_time' => null,
+                    ]);
+                }
+            }
 
             // صورة وهمية للبند المطلوب فقط (كفاية لفتح جرد التلاجة محليًا)
             $requiredItem = $eveningItems->first();
@@ -216,6 +279,7 @@ class ClosingShortageDemoSeeder extends Seeder
         $this->command?->info('Tenant #'.$tenant->id.' | Branch #'.$branch->id.' ('.$branch->name.')');
         $this->command?->info('يوم تشغيلي: '.$businessDate.' | الصور جاهزة → ادخل مباشرة خطوة التلاجة');
         $this->command?->info('افتح: /admin/closing-photo-reports/submit?closing_type=evening&business_date='.$businessDate);
+        $this->command?->info('لتجربة مودال الخصم: ادخل أعداد أقل من المسجّل → احفظ → اختر موظف الكاشير.');
         $this->command?->newLine();
 
         foreach ($printed as $row) {

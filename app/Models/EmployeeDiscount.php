@@ -71,6 +71,8 @@ class EmployeeDiscount extends Model
 
     public const SOURCE_MANUAL = 'manual';
 
+    public const SOURCE_FRIDGE_SHORTAGE = 'fridge_shortage';
+
     protected static function booted()
     {
         static::bootBelongsToTenant();

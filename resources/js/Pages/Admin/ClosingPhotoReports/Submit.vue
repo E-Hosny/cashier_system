@@ -549,6 +549,82 @@
         </template>
       </div>
     </div>
+
+    <!-- مودال إجباري: تحميل عجز التلاجة على موظف الكاشير -->
+    <div
+      v-if="showShortageEmployeeModal"
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60"
+      dir="rtl"
+    >
+      <div
+        class="w-full max-w-md bg-white rounded-2xl shadow-2xl p-5 space-y-4"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="shortage-employee-title"
+      >
+        <div>
+          <h3 id="shortage-employee-title" class="text-lg font-bold text-red-800">
+            عجز في التلاجة — اختيار المسؤول إجباري
+          </h3>
+          <p class="text-sm text-gray-600 mt-1">
+            يوجد عجز يجب تحميله على موظف كاشير هذه الوردية. لا يمكن إغلاق الجرد قبل الاختيار.
+          </p>
+        </div>
+
+        <div class="rounded-xl border border-red-200 bg-red-50 p-3 text-sm space-y-1">
+          <div class="flex justify-between gap-2">
+            <span class="text-red-800 font-semibold">كمية العجز</span>
+            <span class="font-bold text-red-900">{{ formatQty(liveShortageQty) }}</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-red-800 font-semibold">قيمة الخصم المتوقعة</span>
+            <span class="font-bold text-red-900">{{ formatMoney(liveShortageValue) }}</span>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-sm font-bold text-gray-800 mb-2">
+            موظف الكاشير المسؤول <span class="text-red-500">*</span>
+          </label>
+          <select
+            v-model="selectedShortageEmployeeId"
+            class="w-full border border-gray-300 rounded-xl px-3 py-3 text-base"
+            required
+          >
+            <option :value="null" disabled>اختر الموظف...</option>
+            <option
+              v-for="emp in shiftEmployees"
+              :key="emp.id"
+              :value="emp.id"
+            >
+              {{ emp.name }}{{ emp.position ? ` — ${emp.position}` : '' }}
+            </option>
+          </select>
+          <p v-if="!shiftEmployees.length" class="text-xs text-amber-700 mt-2">
+            لا يوجد موظفون نشطون في الفرع. أضف موظفين أولاً ثم أعد المحاولة.
+          </p>
+        </div>
+
+        <div class="flex gap-2">
+          <button
+            type="button"
+            class="flex-1 border border-gray-300 text-gray-700 px-3 py-3 rounded-xl text-sm font-semibold"
+            :disabled="savingFridge"
+            @click="cancelShortageEmployeeModal"
+          >
+            رجوع للتعديل
+          </button>
+          <button
+            type="button"
+            class="flex-[2] bg-red-700 hover:bg-red-800 text-white px-3 py-3 rounded-xl text-sm font-bold disabled:opacity-50"
+            :disabled="savingFridge || !selectedShortageEmployeeId || !shiftEmployees.length"
+            @click="confirmShortageEmployeeAndSave"
+          >
+            {{ savingFridge ? 'جاري التسجيل...' : 'تأكيد وتحميل العجز كخصم' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </AppLayout>
 </template>
 
@@ -570,6 +646,7 @@ export default {
     items: { type: Array, default: () => [] },
     fridge: { type: Object, default: () => ({ required: false, counted: false, products: [], summary: null }) },
     shortages: { type: Object, default: () => ({ required: false, completed: false, items: [], groups: [] }) },
+    shiftEmployees: { type: Array, default: () => [] },
     canChooseType: { type: Boolean, default: false },
     salesReportUrl: { type: String, required: true },
   },
@@ -611,6 +688,9 @@ export default {
       savingShortages: false,
       statusMessage: null,
       errorMessage: null,
+      showShortageEmployeeModal: false,
+      selectedShortageEmployeeId: null,
+      pendingShortageEmployeeId: null,
     };
   },
   computed: {
@@ -634,6 +714,24 @@ export default {
     },
     fridgeSummary() {
       return this.localFridge?.summary || null;
+    },
+    liveShortageQty() {
+      return (this.fridgeInputs || []).reduce((sum, product) => {
+        const diff = this.liveDiff(product);
+        if (diff === null || diff >= -0.0001) return sum;
+        return sum + Math.abs(diff);
+      }, 0);
+    },
+    liveShortageValue() {
+      return (this.fridgeInputs || []).reduce((sum, product) => {
+        const diff = this.liveDiff(product);
+        if (diff === null || diff >= -0.0001) return sum;
+        const unitPrice = Number(product.unit_price || 0);
+        return sum + Math.abs(diff) * unitPrice;
+      }, 0);
+    },
+    hasLiveShortage() {
+      return this.liveShortageQty > 0.0001;
     },
     shortagesRequired() {
       return !!(this.localShortages?.required && (this.localShortages.items || []).length);
@@ -768,12 +866,27 @@ export default {
           product_name: p.product_name,
           size: p.size || '',
           registered_qty: Number(p.registered_qty ?? 0),
+          unit_price: Number(p.unit_price ?? 0),
           require_unit_barcode: !!p.require_unit_barcode,
           available_short_codes: Array.isArray(p.available_short_codes) ? [...p.available_short_codes] : [],
           actual_qty: p.actual_qty === null || p.actual_qty === undefined ? null : Number(p.actual_qty),
           present_unit_codes: Array.isArray(p.present_unit_codes) ? [...p.present_unit_codes] : [],
           scan_buffer: '',
         }));
+    },
+    cancelShortageEmployeeModal() {
+      this.showShortageEmployeeModal = false;
+      this.selectedShortageEmployeeId = null;
+      this.pendingShortageEmployeeId = null;
+    },
+    confirmShortageEmployeeAndSave() {
+      if (!this.selectedShortageEmployeeId) {
+        this.errorMessage = 'يجب اختيار موظف الكاشير المسؤول عن العجز.';
+        return;
+      }
+      this.pendingShortageEmployeeId = Number(this.selectedShortageEmployeeId);
+      this.showShortageEmployeeModal = false;
+      this.performFridgeCountsSave();
     },
     needsPresentScan(product) {
       if (!product?.require_unit_barcode) return false;
@@ -1041,11 +1154,41 @@ export default {
         return;
       }
 
+      this.errorMessage = null;
+      this.statusMessage = null;
+
+      if (this.hasLiveShortage) {
+        if (!this.shiftEmployees.length) {
+          this.errorMessage = 'يوجد عجز لكن لا يوجد موظفون لاختيار المسؤول. أضف موظفين للفرع أولاً.';
+          return;
+        }
+        this.selectedShortageEmployeeId = this.pendingShortageEmployeeId;
+        this.showShortageEmployeeModal = true;
+        return;
+      }
+
+      this.pendingShortageEmployeeId = null;
+      await this.performFridgeCountsSave();
+    },
+    async performFridgeCountsSave() {
       this.savingFridge = true;
       this.errorMessage = null;
       this.statusMessage = null;
 
       try {
+        const payload = {
+          closing_type: this.closingType,
+          business_date: this.businessDate,
+          counts: this.fridgeInputs.map((p) => ({
+            config_id: p.config_id,
+            actual_qty: Number(p.actual_qty),
+            present_unit_codes: this.needsPresentScan(p) ? (p.present_unit_codes || []) : [],
+          })),
+        };
+        if (this.pendingShortageEmployeeId) {
+          payload.shortage_employee_id = this.pendingShortageEmployeeId;
+        }
+
         const response = await fetch(route('admin.closing-photo-reports.fridge-count'), {
           method: 'POST',
           headers: {
@@ -1054,15 +1197,7 @@ export default {
             Accept: 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
           },
-          body: JSON.stringify({
-            closing_type: this.closingType,
-            business_date: this.businessDate,
-            counts: this.fridgeInputs.map((p) => ({
-              config_id: p.config_id,
-              actual_qty: Number(p.actual_qty),
-              present_unit_codes: this.needsPresentScan(p) ? (p.present_unit_codes || []) : [],
-            })),
-          }),
+          body: JSON.stringify(payload),
         });
 
         const data = await response.json().catch(() => ({}));
@@ -1070,7 +1205,18 @@ export default {
           const firstError = data.errors
             ? Object.values(data.errors).flat().find(Boolean)
             : null;
-          throw new Error(data.message || firstError || data.errors?.fridge?.[0] || data.errors?.counts?.[0] || 'فشل حفظ أعداد التلاجة');
+          const shortageError = data.errors?.shortage_employee_id?.[0];
+          if (shortageError) {
+            this.showShortageEmployeeModal = true;
+          }
+          throw new Error(
+            data.message
+              || shortageError
+              || firstError
+              || data.errors?.fridge?.[0]
+              || data.errors?.counts?.[0]
+              || 'فشل حفظ أعداد التلاجة'
+          );
         }
 
         if (data.submission) {
@@ -1087,6 +1233,9 @@ export default {
           };
         }
 
+        this.pendingShortageEmployeeId = null;
+        this.selectedShortageEmployeeId = null;
+        this.showShortageEmployeeModal = false;
         this.statusMessage = data.message || 'تم حفظ أعداد التلاجة وتسوية المخزون.';
         if (this.shortagesRequired && !this.shortagesCompleted) {
           this.phase = 'shortages';

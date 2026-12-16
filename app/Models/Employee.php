@@ -1068,7 +1068,9 @@ class Employee extends Model
         return $this->discounts()
             ->whereNull('discount_date')
             ->where(function ($q) {
-                $q->whereNull('source')->orWhere('source', EmployeeDiscount::SOURCE_MANUAL);
+                $q->whereNull('source')
+                    ->orWhere('source', EmployeeDiscount::SOURCE_MANUAL)
+                    ->orWhere('source', EmployeeDiscount::SOURCE_FRIDGE_SHORTAGE);
             })
             ->orderBy('created_at')
             ->get();

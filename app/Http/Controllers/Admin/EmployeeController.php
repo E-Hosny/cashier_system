@@ -9,6 +9,7 @@ use App\Models\SalaryDelivery;
 use App\Models\EmployeeDiscount;
 use App\Models\EmployeeSalaryWithdrawal;
 use App\Models\AttendanceGroup;
+use App\Models\EmployeePosition;
 use App\Models\Branch;
 use App\Services\AttendanceLateDeductionService;
 use App\Services\EmployeeSalaryWithdrawalService;
@@ -129,7 +130,9 @@ class EmployeeController extends Controller
             ->whereIn('employee_id', $employeeIds)
             ->whereNull('discount_date')
             ->where(function ($q) {
-                $q->whereNull('source')->orWhere('source', EmployeeDiscount::SOURCE_MANUAL);
+                $q->whereNull('source')
+                    ->orWhere('source', EmployeeDiscount::SOURCE_MANUAL)
+                    ->orWhere('source', EmployeeDiscount::SOURCE_FRIDGE_SHORTAGE);
             })
             ->orderBy('created_at')
             ->get(['id', 'employee_id', 'amount', 'reason', 'source'])
@@ -312,6 +315,8 @@ class EmployeeController extends Controller
         return Inertia::render('Admin/Employees/Create', [
             'employees' => Employee::where('is_active', true)->select('id', 'name')->orderBy('name')->get(),
             'attendanceGroups' => AttendanceGroup::select('id', 'name', 'max_present')->orderBy('name')->get(),
+            'positions' => $this->positionOptions(),
+            'canManagePositions' => auth()->user()?->can('employees.manage_positions') ?? false,
             'canManageAttendanceDependency' => auth()->user()?->can('employees.attendance_groups') ?? false,
             'canManageSchedule' => auth()->user()?->can('employees.attendance_settings') || auth()->user()?->can('employees.manage'),
             'canSetPayoutCap' => auth()->user()?->can('employees.set_payout_cap') ?? false,
@@ -334,7 +339,7 @@ class EmployeeController extends Controller
             'daily_salary' => 'nullable|numeric|min:0',
             'allowed_vacation_days' => 'nullable|integer|min:0|max:31',
             'phone' => 'nullable|string|max:20',
-            'position' => 'nullable|string|max:255',
+            'position' => $this->positionValidationRule(),
             'notes' => 'nullable|string',
             'attendance_dependency_employee_id' => 'nullable|exists:employees,id',
             'attendance_group_id' => 'nullable|exists:attendance_groups,id',
@@ -354,6 +359,7 @@ class EmployeeController extends Controller
         ]);
 
         $validated = $this->normalizeSalaryFields($validated, $request);
+        $validated['position'] = $this->normalizePositionValue($validated['position'] ?? null);
 
         if (! (auth()->user()?->can('employees.manage') ?? false)) {
             unset($validated['expected_checkin_time'], $validated['expected_checkout_time'], $validated['grace_minutes'], $validated['late_deductions_enabled'], $validated['use_weekly_schedule'], $validated['work_schedules']);
@@ -409,6 +415,8 @@ class EmployeeController extends Controller
                 ->orderBy('name')
                 ->get(),
             'attendanceGroups' => AttendanceGroup::select('id', 'name', 'max_present')->orderBy('name')->get(),
+            'positions' => $this->positionOptions($employee->position),
+            'canManagePositions' => auth()->user()?->can('employees.manage_positions') ?? false,
             'canManageAttendanceDependency' => auth()->user()?->can('employees.attendance_groups') ?? false,
             'canManageSchedule' => auth()->user()?->can('employees.attendance_settings') || auth()->user()?->can('employees.manage'),
             'canSetPayoutCap' => auth()->user()?->can('employees.set_payout_cap') ?? false,
@@ -431,7 +439,7 @@ class EmployeeController extends Controller
             'daily_salary' => 'nullable|numeric|min:0',
             'allowed_vacation_days' => 'nullable|integer|min:0|max:31',
             'phone' => 'nullable|string|max:20',
-            'position' => 'nullable|string|max:255',
+            'position' => $this->positionValidationRule($employee->position),
             'notes' => 'nullable|string',
             'is_active' => 'boolean',
             'attendance_dependency_employee_id' => 'nullable|exists:employees,id|different:' . $employee->id,
@@ -450,6 +458,8 @@ class EmployeeController extends Controller
             'work_schedules.*.expected_checkout_time' => 'nullable|date_format:H:i',
             'work_schedules.*.grace_minutes' => 'nullable|integer|min:0|max:120',
         ]);
+
+        $validated['position'] = $this->normalizePositionValue($validated['position'] ?? null);
 
         $canManageSalaryType = auth()->user()?->can('employees.manage') ?? false;
         if ($canManageSalaryType) {
@@ -1904,5 +1914,65 @@ class EmployeeController extends Controller
         $employee->workSchedules()
             ->whereNotIn('day_of_week', $submittedDays)
             ->delete();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function positionOptions(?string $currentPosition = null): array
+    {
+        $names = EmployeePosition::query()
+            ->orderBy('name')
+            ->pluck('name')
+            ->map(fn ($name) => (string) $name)
+            ->all();
+
+        $current = $this->normalizePositionValue($currentPosition);
+        if ($current !== null && ! in_array($current, $names, true)) {
+            array_unshift($names, $current);
+        }
+
+        return $names;
+    }
+
+    /**
+     * @return array<int, mixed>
+     */
+    private function positionValidationRule(?string $allowLegacy = null): array
+    {
+        $tenantId = (int) (auth()->user()?->tenant_id ?? 0);
+        $allowed = EmployeePosition::query()->pluck('name')->all();
+        $legacy = $this->normalizePositionValue($allowLegacy);
+        if ($legacy !== null) {
+            $allowed[] = $legacy;
+        }
+
+        return [
+            'required',
+            'string',
+            'max:255',
+            function (string $attribute, mixed $value, \Closure $fail) use ($allowed, $tenantId) {
+                $normalized = $this->normalizePositionValue(is_string($value) ? $value : null);
+                if ($normalized === null) {
+                    $fail('الوظيفة مطلوبة.');
+
+                    return;
+                }
+                if ($tenantId <= 0 || ! in_array($normalized, $allowed, true)) {
+                    $fail('اختر وظيفة من القائمة المحددة.');
+                }
+            },
+        ];
+    }
+
+    private function normalizePositionValue(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $trimmed = trim($value);
+
+        return $trimmed === '' ? null : $trimmed;
     }
 } 

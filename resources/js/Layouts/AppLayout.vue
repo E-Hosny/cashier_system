@@ -136,6 +136,9 @@ const canManageDisplay = computed(() =>
 const canManageAttendanceGroups = computed(() =>
     (hasPermission('employees.attendance_groups') || isSuperAdmin.value) && !hideBranchScopedNav.value
 );
+const canManageEmployeePositions = computed(() =>
+    hasPermission('employees.manage_positions') || isSuperAdmin.value
+);
 const canManageTenantSettings = computed(() =>
     hasPermission('tenant.settings') || isSuperAdmin.value
 );
@@ -256,7 +259,8 @@ const navSections = computed(() => {
             href: employeesNavHref.value,
             active: route().current('admin.employees.*')
                 && !route().current('admin.employees.attendance-groups.*')
-                && !route().current('admin.employees.attendance-settings.*'),
+                && !route().current('admin.employees.attendance-settings.*')
+                && !route().current('admin.employees.positions.*'),
             icon: 'users',
         });
     }
@@ -266,6 +270,14 @@ const navSections = computed(() => {
             href: route('admin.employees.attendance-groups.index'),
             active: route().current('admin.employees.attendance-groups.*'),
             icon: 'group',
+        });
+    }
+    if (canManageEmployeePositions.value) {
+        people.push({
+            label: 'وظائف الموظفين',
+            href: route('admin.employees.positions.index'),
+            active: route().current('admin.employees.positions.*'),
+            icon: 'users',
         });
     }
     if (showClosingPhotosBrowseNav.value) {

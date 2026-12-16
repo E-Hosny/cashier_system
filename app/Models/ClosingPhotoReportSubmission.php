@@ -21,6 +21,9 @@ class ClosingPhotoReportSubmission extends Model
         'submitted_by',
         'completed_at',
         'fridge_counted_at',
+        'fridge_shortage_employee_id',
+        'fridge_shortage_discount_id',
+        'fridge_shortage_amount',
         'shortages_completed_at',
     ];
 
@@ -28,6 +31,7 @@ class ClosingPhotoReportSubmission extends Model
         'business_date' => 'date',
         'completed_at' => 'datetime',
         'fridge_counted_at' => 'datetime',
+        'fridge_shortage_amount' => 'decimal:2',
         'shortages_completed_at' => 'datetime',
     ];
 
@@ -55,6 +59,16 @@ class ClosingPhotoReportSubmission extends Model
     public function fridgeCounts()
     {
         return $this->hasMany(ClosingPhotoReportFridgeCount::class, 'submission_id');
+    }
+
+    public function fridgeShortageEmployee()
+    {
+        return $this->belongsTo(Employee::class, 'fridge_shortage_employee_id');
+    }
+
+    public function fridgeShortageDiscount()
+    {
+        return $this->belongsTo(EmployeeDiscount::class, 'fridge_shortage_discount_id');
     }
 
     public function shortageAnswers()
