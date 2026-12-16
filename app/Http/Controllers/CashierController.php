@@ -291,6 +291,7 @@ class CashierController extends Controller
             'items.*.components.*.unit_price' => 'required|numeric',
             'items.*.components.*.size' => 'nullable|string',
             'items.*.components.*.from_fridge' => 'sometimes|boolean',
+            'items.*.components.*.fridge_unit_barcode_id' => 'nullable|integer|exists:fridge_unit_barcodes,id',
         ]);
 
         try {

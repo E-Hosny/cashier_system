@@ -45,10 +45,19 @@ function expandCartUnits(cartItems) {
         name: item.name,
         price: parseFloat(item.price) || 0,
         from_fridge: !!item.from_fridge,
+        fridge_unit_barcode_id: item.fridge_unit_barcode_id || null,
       };
     }
   }
   return units;
+}
+
+function componentGroupKey(unit) {
+  // وحدات الباركود لا تُدمَج — كل وحدة تبقى بندًا مستقلًا بكمية 1
+  if (unit.fridge_unit_barcode_id) {
+    return `barcode-${unit.fridge_unit_barcode_id}`;
+  }
+  return `${unit.product_id}|${unit.size || ''}|${unit.from_fridge ? 1 : 0}`;
 }
 
 function tryMatchUnitPriceOffer(offer, units) {
@@ -220,7 +229,7 @@ function collapseUnitsToCartLines(units, originalCart) {
 function buildAppliedBundle(offer, units) {
   const grouped = {};
   units.forEach((unit) => {
-    const key = `${unit.product_id}|${unit.size || ''}|${unit.from_fridge ? 1 : 0}`;
+    const key = componentGroupKey(unit);
     if (!grouped[key]) {
       grouped[key] = {
         product_id: unit.product_id,
@@ -229,6 +238,7 @@ function buildAppliedBundle(offer, units) {
         quantity: 0,
         unit_price: unit.price,
         from_fridge: !!unit.from_fridge,
+        fridge_unit_barcode_id: unit.fridge_unit_barcode_id || null,
       };
     }
     grouped[key].quantity += 1;
@@ -258,7 +268,7 @@ function buildAppliedUnitPriceBundle(offer, units) {
   units.forEach((unit) => {
     const offerUnitPrice = lookupUnitPrice(offer, unit);
     if (offerUnitPrice == null) return;
-    const key = `${unit.product_id}|${unit.size || ''}|${unit.from_fridge ? 1 : 0}`;
+    const key = componentGroupKey(unit);
     if (!grouped[key]) {
       grouped[key] = {
         product_id: unit.product_id,
@@ -268,6 +278,7 @@ function buildAppliedUnitPriceBundle(offer, units) {
         unit_price: unit.price,
         offer_unit_price: offerUnitPrice,
         from_fridge: !!unit.from_fridge,
+        fridge_unit_barcode_id: unit.fridge_unit_barcode_id || null,
       };
     }
     grouped[key].quantity += 1;

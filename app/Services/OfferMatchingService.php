@@ -210,6 +210,13 @@ class OfferMatchingService
                 ? round($allocatedLineTotal / $component['quantity'], 2)
                 : 0;
 
+            $barcodeId = ! empty($component['fridge_unit_barcode_id'])
+                ? (int) $component['fridge_unit_barcode_id']
+                : null;
+            if ($barcodeId && (int) $component['quantity'] !== 1) {
+                throw new InvalidArgumentException('بيع وحدة التلاجة بالباركود داخل العرض يكون بكمية 1 لكل كود.');
+            }
+
             $orderItems[] = [
                 'product_id' => $component['product_id'],
                 'product_name' => $component['product_name'].' (عرض: '.$offer->name.')',
@@ -217,6 +224,7 @@ class OfferMatchingService
                 'price' => $unitPrice,
                 'size' => $component['size'],
                 'from_fridge' => ! empty($component['from_fridge']),
+                'fridge_unit_barcode_id' => $barcodeId,
                 'offer_id' => $offerId,
                 'offer_bundle_key' => $bundleKey,
                 'original_unit_price' => round($component['unit_price'], 2),
@@ -273,6 +281,13 @@ class OfferMatchingService
                 throw new InvalidArgumentException('كمية غير صالحة في العرض.');
             }
 
+            $barcodeId = ! empty($component['fridge_unit_barcode_id'])
+                ? (int) $component['fridge_unit_barcode_id']
+                : null;
+            if ($barcodeId && $qty !== 1) {
+                throw new InvalidArgumentException('بيع وحدة التلاجة بالباركود داخل العرض يكون بكمية 1 لكل كود.');
+            }
+
             $totalUnits += $qty;
             $linePart = round($offerUnitPrice * $qty, 2);
             $expectedLineTotal += $linePart;
@@ -284,6 +299,7 @@ class OfferMatchingService
                 'price' => $offerUnitPrice,
                 'size' => $size,
                 'from_fridge' => ! empty($component['from_fridge']),
+                'fridge_unit_barcode_id' => $barcodeId,
                 'offer_id' => $offer->id,
                 'offer_bundle_key' => $bundleKey,
                 'original_unit_price' => round((float) ($component['unit_price'] ?? 0), 2),
@@ -537,11 +553,26 @@ class OfferMatchingService
                     'name' => $item['name'] ?? $item['product_name'] ?? '',
                     'price' => (float) ($item['price'] ?? 0),
                     'from_fridge' => ! empty($item['from_fridge']),
+                    'fridge_unit_barcode_id' => ! empty($item['fridge_unit_barcode_id'])
+                        ? (int) $item['fridge_unit_barcode_id']
+                        : null,
                 ];
             }
         }
 
         return $units;
+    }
+
+    /**
+     * @param  array<string, mixed>  $unit
+     */
+    private function componentGroupKey(array $unit): string
+    {
+        if (! empty($unit['fridge_unit_barcode_id'])) {
+            return 'barcode-'.(int) $unit['fridge_unit_barcode_id'];
+        }
+
+        return $unit['product_id'].'|'.($unit['size'] ?? '').'|'.(! empty($unit['from_fridge']) ? '1' : '0');
     }
 
     /**
@@ -583,7 +614,7 @@ class OfferMatchingService
     {
         $grouped = [];
         foreach ($units as $unit) {
-            $key = $unit['product_id'].'|'.($unit['size'] ?? '').'|'.(! empty($unit['from_fridge']) ? '1' : '0');
+            $key = $this->componentGroupKey($unit);
             if (! isset($grouped[$key])) {
                 $grouped[$key] = [
                     'product_id' => $unit['product_id'],
@@ -592,6 +623,9 @@ class OfferMatchingService
                     'quantity' => 0,
                     'unit_price' => $unit['price'],
                     'from_fridge' => ! empty($unit['from_fridge']),
+                    'fridge_unit_barcode_id' => ! empty($unit['fridge_unit_barcode_id'])
+                        ? (int) $unit['fridge_unit_barcode_id']
+                        : null,
                 ];
             }
             $grouped[$key]['quantity']++;
@@ -630,7 +664,7 @@ class OfferMatchingService
                 continue;
             }
 
-            $key = $unit['product_id'].'|'.($unit['size'] ?? '').'|'.(! empty($unit['from_fridge']) ? '1' : '0');
+            $key = $this->componentGroupKey($unit);
             if (! isset($grouped[$key])) {
                 $grouped[$key] = [
                     'product_id' => $unit['product_id'],
@@ -640,6 +674,9 @@ class OfferMatchingService
                     'unit_price' => $unit['price'],
                     'offer_unit_price' => $offerUnitPrice,
                     'from_fridge' => ! empty($unit['from_fridge']),
+                    'fridge_unit_barcode_id' => ! empty($unit['fridge_unit_barcode_id'])
+                        ? (int) $unit['fridge_unit_barcode_id']
+                        : null,
                 ];
             }
             $grouped[$key]['quantity']++;
