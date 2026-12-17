@@ -34,6 +34,7 @@ use App\Http\Controllers\Admin\EmployeeAttendanceSettingsController;
 use App\Http\Controllers\Admin\BranchController;
 use App\Http\Controllers\Admin\TenantSettingsController;
 use App\Http\Controllers\Admin\WebPushTestController;
+use App\Http\Controllers\NotificationInboxController;
 use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\Admin\PromoGameController as AdminPromoGameController;
 use App\Http\Controllers\PromoGameController;
@@ -260,6 +261,13 @@ Route::middleware([
     // اشتراك Web Push لأي مستخدم مسجّل (جهازه)
     Route::post('/push-subscriptions', [PushSubscriptionController::class, 'store'])->name('push-subscriptions.store');
     Route::delete('/push-subscriptions', [PushSubscriptionController::class, 'destroy'])->name('push-subscriptions.destroy');
+
+    // صندوق إشعارات المستخدم (التفعيل + صلاحية الاستقبال تُفحص في الكنترولر)
+    Route::prefix('notifications')->name('notifications.')->group(function () {
+        Route::get('/', [NotificationInboxController::class, 'index'])->name('index');
+        Route::post('/read-all', [NotificationInboxController::class, 'markAllAsRead'])->name('read-all');
+        Route::post('/{notification}/read', [NotificationInboxController::class, 'markAsRead'])->name('read');
+    });
 
     // تجربة إشعارات الجوال (Web Push)
     Route::middleware(['permission:notifications.webpush_test'])->prefix('admin/web-push')->name('admin.web-push.')->group(function () {

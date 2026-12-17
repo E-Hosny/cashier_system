@@ -34,7 +34,46 @@ const form = useForm({
     title: 'اختبار من نظام الكاشير',
     body: 'لو وصلك الإشعار فـ Web Push شغال حتى والصفحة مقفولة.',
     url: '/dashboard',
+    images: [],
 });
+
+const imagePreviews = ref([]);
+const imageInput = ref(null);
+const MAX_IMAGES = 8;
+
+function revokePreviews() {
+    imagePreviews.value.forEach((url) => URL.revokeObjectURL(url));
+    imagePreviews.value = [];
+}
+
+function onImagesChange(event) {
+    const selected = Array.from(event.target.files || []);
+    const next = [...(form.images || []), ...selected].slice(0, MAX_IMAGES);
+    form.images = next;
+    revokePreviews();
+    imagePreviews.value = next.map((file) => URL.createObjectURL(file));
+    if (imageInput.value) {
+        imageInput.value.value = '';
+    }
+}
+
+function removeImageAt(index) {
+    const next = [...(form.images || [])];
+    next.splice(index, 1);
+    form.images = next;
+    if (imagePreviews.value[index]) {
+        URL.revokeObjectURL(imagePreviews.value[index]);
+    }
+    imagePreviews.value = next.map((file) => URL.createObjectURL(file));
+}
+
+function clearImages() {
+    form.images = [];
+    revokePreviews();
+    if (imageInput.value) {
+        imageInput.value.value = '';
+    }
+}
 
 async function subscribeThisDevice() {
     status.value = '';
@@ -95,7 +134,13 @@ async function unsubscribeThisDevice() {
 }
 
 function sendTest() {
-    form.post(route('admin.web-push.send'), { preserveScroll: true });
+    form.post(route('admin.web-push.send'), {
+        preserveScroll: true,
+        forceFormData: true,
+        onSuccess: () => {
+            clearImages();
+        },
+    });
 }
 
 onMounted(() => {
@@ -214,6 +259,45 @@ onMounted(() => {
                         <div>
                             <label class="block text-sm font-semibold text-gray-800 mb-1">رابط عند الضغط (اختياري)</label>
                             <input v-model="form.url" type="text" maxlength="500" class="w-full rounded-xl border-gray-300 text-sm" placeholder="/dashboard" />
+                        </div>
+
+                        <div>
+                            <label class="block text-sm font-semibold text-gray-800 mb-1">صور مرفقة (اختياري)</label>
+                            <p class="text-xs text-gray-500 mb-2">
+                                حتى {{ MAX_IMAGES }} صور. تظهر في صفحة الإشعارات داخل النظام. قد لا تظهر داخل إشعار الجوال نفسه.
+                            </p>
+                            <input
+                                ref="imageInput"
+                                type="file"
+                                multiple
+                                accept="image/jpeg,image/jpg,image/png,image/webp,image/gif"
+                                class="block w-full text-sm text-gray-600 file:me-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                                @change="onImagesChange"
+                            />
+                            <div v-if="form.errors.images" class="text-sm text-rose-600 mt-1">{{ form.errors.images }}</div>
+                            <div v-if="form.errors['images.0']" class="text-sm text-rose-600 mt-1">{{ form.errors['images.0'] }}</div>
+
+                            <div v-if="imagePreviews.length" class="mt-3 space-y-2">
+                                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                    <div
+                                        v-for="(preview, index) in imagePreviews"
+                                        :key="preview"
+                                        class="relative group"
+                                    >
+                                        <img :src="preview" alt="" class="h-24 w-full rounded-xl object-cover border border-gray-200" />
+                                        <button
+                                            type="button"
+                                            class="absolute top-1 left-1 rounded-md bg-rose-600/90 text-white text-[10px] font-bold px-1.5 py-0.5 opacity-90 hover:opacity-100"
+                                            @click="removeImageAt(index)"
+                                        >
+                                            حذف
+                                        </button>
+                                    </div>
+                                </div>
+                                <button type="button" class="text-xs font-bold text-rose-700 hover:underline" @click="clearImages">
+                                    إزالة كل الصور
+                                </button>
+                            </div>
                         </div>
 
                         <div class="flex justify-end">

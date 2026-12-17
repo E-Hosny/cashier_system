@@ -6,6 +6,7 @@ use App\Models\Branch;
 use App\Models\Tenant;
 use App\Support\BranchContext;
 use App\Support\TenantFeatures;
+use App\Support\WebPushGate;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -117,6 +118,9 @@ class HandleInertiaRequests extends Middleware
                 'vapidPublicKey' => ($tenantFeatures['web_push'] ?? false)
                     ? (string) config('webpush.vapid.public_key')
                     : '',
+                'unreadCount' => ($user && WebPushGate::canReceiveInbox($user))
+                    ? (int) $user->unreadNotifications()->count()
+                    : 0,
             ],
         ]);
     }

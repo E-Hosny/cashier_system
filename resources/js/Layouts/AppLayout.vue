@@ -150,6 +150,14 @@ const canTestWebPush = computed(() =>
         hasPermission('notifications.webpush_test') || isSuperAdmin.value
     )
 );
+const canReceiveNotifications = computed(() =>
+    !!tenantFeatures.value.web_push && (
+        hasPermission('notifications.receive') || isSuperAdmin.value
+    )
+);
+const unreadNotificationsCount = computed(() =>
+    Number(page.props.webPush?.unreadCount || 0)
+);
 
 const navSections = computed(() => {
     const sections = [];
@@ -542,6 +550,23 @@ const closeSidebar = () => {
                         </div>
 
                         <div class="flex items-center gap-2">
+                            <Link
+                                v-if="canReceiveNotifications"
+                                :href="route('notifications.index')"
+                                class="relative inline-flex items-center justify-center rounded-lg p-2 text-gray-600 hover:bg-gray-50 hover:text-emerald-700"
+                                title="الإشعارات"
+                            >
+                                <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0" />
+                                </svg>
+                                <span
+                                    v-if="unreadNotificationsCount > 0"
+                                    class="absolute -top-0.5 -left-0.5 inline-flex min-w-[1.1rem] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold leading-4 text-white"
+                                >
+                                    {{ unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount }}
+                                </span>
+                            </Link>
+
                             <div v-if="$page.props.jetstream.hasTeamFeatures" class="hidden sm:block">
                                 <Dropdown align="left" width="60">
                                     <template #trigger>

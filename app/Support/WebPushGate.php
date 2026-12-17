@@ -36,4 +36,14 @@ class WebPushGate
 
         return $user->can('notifications.webpush_test');
     }
+
+    public static function canReceiveInbox(?User $user): bool
+    {
+        if (! $user || ! self::tenantEnabled($user)) {
+            return false;
+        }
+
+        return $user->can('notifications.receive')
+            || $user->hasRole('super admin');
+    }
 }

@@ -11,6 +11,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 use NotificationChannels\WebPush\PushSubscription;
@@ -58,6 +59,8 @@ class WebPushTestController extends Controller
             'title' => 'required|string|max:120',
             'body' => 'required|string|max:500',
             'url' => 'nullable|string|max:500',
+            'images' => 'nullable|array|max:8',
+            'images.*' => 'image|mimes:jpeg,jpg,png,webp,gif|max:4096',
         ]);
 
         $tenantId = (int) Auth::user()->tenant_id;
@@ -76,13 +79,55 @@ class WebPushTestController extends Controller
             return back()->withErrors(['subscription_id' => 'هذا الجهاز لا يخص حسابك.']);
         }
 
+        $title = $data['title'];
+        $body = $data['body'];
+        $url = $data['url'] ?: url('/dashboard');
+        $imageUrls = [];
+
+        if ($request->hasFile('images')) {
+            $diskName = $this->notificationImageDisk();
+            $disk = Storage::disk($diskName);
+
+            foreach ($request->file('images') as $file) {
+                if (! $file) {
+                    continue;
+                }
+
+                $path = $file->store(
+                    'notification-images/'.$tenantId,
+                    [
+                        'disk' => $diskName,
+                        'visibility' => 'public',
+                    ]
+                );
+
+                if (! is_string($path) || $path === '') {
+                    return back()->withErrors(['images' => 'تعذر رفع إحدى الصور.']);
+                }
+
+                $imageUrls[] = $disk->url($path);
+            }
+        }
+
         try {
+            // Inbox archive for the device owner (images are for the inbox page)
+            $owner->notify(new WebPushTestNotification(
+                title: $title,
+                body: $body,
+                url: $url,
+                delivery: WebPushTestNotification::DELIVERY_DATABASE,
+                imageUrls: $imageUrls,
+            ));
+
+            // Push only to the selected device
             Notification::send(
                 new SinglePushSubscriptionNotifiable($subscription),
                 new WebPushTestNotification(
-                    title: $data['title'],
-                    body: $data['body'],
-                    url: $data['url'] ?: url('/dashboard'),
+                    title: $title,
+                    body: $body,
+                    url: $url,
+                    delivery: WebPushTestNotification::DELIVERY_PUSH,
+                    imageUrls: $imageUrls,
                 )
             );
         } catch (\Throwable $e) {
@@ -91,7 +136,7 @@ class WebPushTestController extends Controller
             return back()->withErrors(['subscription_id' => 'تعذر إرسال الإشعار: '.$e->getMessage()]);
         }
 
-        return back()->with('success', 'تم إرسال الإشعار للجهاز المحدد.');
+        return back()->with('success', 'تم إرسال الإشعار وحفظه في صندوق الوارد.');
     }
 
     private function endpointHint(string $endpoint): string
@@ -100,5 +145,15 @@ class WebPushTestController extends Controller
         $tail = substr($endpoint, -12);
 
         return $host.'…'.$tail;
+    }
+
+    /**
+     * Spaces على السيرفر؛ public محلياً إذا لم يُضبط الـ bucket.
+     */
+    private function notificationImageDisk(): string
+    {
+        $bucket = config('filesystems.disks.spaces.bucket');
+
+        return is_string($bucket) && $bucket !== '' ? 'spaces' : 'public';
     }
 }
