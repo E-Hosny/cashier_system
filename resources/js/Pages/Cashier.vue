@@ -893,11 +893,11 @@ export default {
       return this.showFridgeView ? this.filteredFridgeProducts : this.filteredProducts;
     },
     cartProcessing() {
-      // حزم الإضافات الإجبارية لا تدخل مطابقة العروض (الأب + الإضافات)
-      const eligible = this.rawCart.filter((i) => i.type !== 'offer' && !i.required_addon_bundle_key);
-      const bundled = this.rawCart.filter((i) => i.required_addon_bundle_key);
+      // الإضافات الإجبارية فقط تُستبعد من العروض — المنتج الأب يبقى مؤهلًا للعرض
+      const eligible = this.rawCart.filter((i) => i.type !== 'offer' && !i.is_required_addon);
+      const addonLines = this.rawCart.filter((i) => !!i.is_required_addon);
       const { applied, remaining } = applyOffersToCart(this.offers, eligible);
-      return { applied, remaining: [...remaining, ...bundled] };
+      return { applied, remaining: [...remaining, ...addonLines] };
     },
     cart() {
       const { applied, remaining } = this.cartProcessing;
@@ -1482,7 +1482,8 @@ export default {
 
       this.rawCart = this.rawCart
         .map((raw) => {
-          if (raw.type === 'offer' || raw.required_addon_bundle_key) return raw;
+          // لا تلمس بنود الإضافة الإجبارية نفسها؛ الأب يدخل في إزالة مكوّنات العرض
+          if (raw.type === 'offer' || raw.is_required_addon) return raw;
           const match = remaining.find((c) => {
             if (c.quantity <= 0) return false;
             if (c.fridge_unit_barcode_id || raw.fridge_unit_barcode_id) {
@@ -1500,6 +1501,17 @@ export default {
           return { ...raw, quantity: nextQty };
         })
         .filter(Boolean);
+
+      // لو اتشال الأب بالكامل من العرض، شيل إضافاته اليتيمة
+      const parentBundleKeys = new Set(
+        this.rawCart
+          .filter((r) => r.required_addon_bundle_key && !r.is_required_addon)
+          .map((r) => r.required_addon_bundle_key)
+      );
+      this.rawCart = this.rawCart.filter((r) => {
+        if (!r.is_required_addon || !r.required_addon_bundle_key) return true;
+        return parentBundleKeys.has(r.required_addon_bundle_key);
+      });
     },
     updateQuantity(index, change) {
       const item = this.cart[index];
