@@ -25,14 +25,19 @@ class RecordUserLogin
             'logged_in_at' => now(),
         ]);
 
-        $staleIds = UserLoginLog::query()
+        // Keep the latest 50 login rows. MySQL rejects OFFSET without LIMIT,
+        // so delete by excluding the kept IDs instead of skip()->pluck().
+        $keepIds = UserLoginLog::query()
             ->where('user_id', $user->id)
             ->orderByDesc('id')
-            ->skip(50)
+            ->limit(50)
             ->pluck('id');
 
-        if ($staleIds->isNotEmpty()) {
-            UserLoginLog::query()->whereIn('id', $staleIds)->delete();
+        if ($keepIds->isNotEmpty()) {
+            UserLoginLog::query()
+                ->where('user_id', $user->id)
+                ->whereNotIn('id', $keepIds)
+                ->delete();
         }
     }
-};
+}
