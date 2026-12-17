@@ -16,6 +16,7 @@ use App\Models\OrderItem;
 use App\Models\Tenant;
 use App\Services\FridgeInventoryService;
 use App\Services\FridgeUnitBarcodeService;
+use App\Services\FridgeWasteService;
 use App\Services\PendingLabelReceiveService;
 use App\Support\BranchContext;
 use Carbon\Carbon;
@@ -118,9 +119,16 @@ class FridgeController extends Controller
             $branchId
         );
         $branchNames = Branch::query()->orderBy('name')->pluck('name', 'id');
+        $tenant = auth()->user()?->tenant;
+        $wasteService = app(FridgeWasteService::class);
         // نفس مصدر مراقبة التلاجة: عدد وحدات الباركود in_stock (وليس BranchFridgeStock)
-        $stockByProductSize = FridgeUnitBarcode::query()
-            ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
+        // مع تفعيل هالك المنتهي: المتبقي صافي بدون الوحدات المنتهية
+        $stockQuery = FridgeUnitBarcode::query()
+            ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK);
+        if ($wasteService->usesNetNonExpiredStock($tenant)) {
+            $wasteService->constrainQueryToNonExpiredStock($stockQuery);
+        }
+        $stockByProductSize = $stockQuery
             ->selectRaw('product_id, COALESCE(size, "") as size, branch_id, COUNT(*) as qty')
             ->groupBy('product_id', DB::raw('COALESCE(size, "")'), 'branch_id')
             ->get()

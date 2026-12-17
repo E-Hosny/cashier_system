@@ -92,10 +92,14 @@ class CashierController extends Controller
             ->get()
             ->keyBy(fn ($s) => $s->product_id.'|'.$s->size);
 
-        // عند البيع بالباركود: الكمية المعروضة = وحدات in_stock الفعلية (نفس مراقبة التلاجة)
-        $unitCounts = FridgeUnitBarcode::query()
+        // عند البيع بالباركود: الكمية المعروضة = وحدات in_stock (صافٍ بدون المنتهي إن فُعّلت الصلاحية)
+        $unitCountQuery = FridgeUnitBarcode::query()
             ->where('branch_id', $branchId)
-            ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
+            ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK);
+        if ($this->fridgeWasteService->usesNetNonExpiredStock($tenant)) {
+            $this->fridgeWasteService->constrainQueryToNonExpiredStock($unitCountQuery);
+        }
+        $unitCounts = $unitCountQuery
             ->selectRaw('product_id, COALESCE(size, "") as size, COUNT(*) as qty')
             ->groupBy('product_id', DB::raw('COALESCE(size, "")'))
             ->get()

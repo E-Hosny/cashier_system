@@ -39,6 +39,38 @@ class FridgeWasteService
     }
 
     /**
+     * هل يجب عرض المتبقي صافياً (بدون المنتهي)؟
+     */
+    public function usesNetNonExpiredStock(?Tenant $tenant): bool
+    {
+        return (bool) ($tenant?->fridge_barcode_sale_enabled)
+            && (bool) ($tenant?->fridge_expiry_waste_enabled);
+    }
+
+    /**
+     * استبعاد وحدات منتهية الصلاحية من استعلام المخزون (متبقي صافي).
+     * يطابق منطق isUnitExpired: عمر الأيام الكاملة >= shelf_life_days.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<\App\Models\FridgeUnitBarcode>  $query
+     * @return \Illuminate\Database\Eloquent\Builder<\App\Models\FridgeUnitBarcode>
+     */
+    public function constrainQueryToNonExpiredStock($query)
+    {
+        return $query->where(function ($q) {
+            $q->whereNull('coded_at')
+                ->orWhereRaw(
+                    'NOT EXISTS (
+                        SELECT 1 FROM fridge_product_configs fpc
+                        WHERE fpc.id = fridge_unit_barcodes.fridge_product_config_id
+                          AND fpc.shelf_life_days IS NOT NULL
+                          AND fpc.shelf_life_days > 0
+                          AND DATEDIFF(CURDATE(), DATE(fridge_unit_barcodes.coded_at)) >= fpc.shelf_life_days
+                    )'
+                );
+        });
+    }
+
+    /**
      * وحدات منتهية الصلاحية في الفرع (للمودال الإجباري في الكاشير).
      *
      * @return array{
