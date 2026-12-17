@@ -59,16 +59,26 @@ class WebPushTestNotification extends Notification
     {
         $url = $this->url ?: url('/dashboard');
 
-        return (new WebPushMessage)
+        // Unique tag + renotify so Android/Chrome alerts again instead of
+        // silently replacing the previous notification with the same tag.
+        $message = (new WebPushMessage)
             ->title($this->title)
             ->body($this->body)
             ->icon('/icons/icon-192x192.png')
             ->badge('/icons/icon-96x96.png')
             ->dir('rtl')
             ->lang('ar')
-            ->tag('cashier-webpush-test')
+            ->tag('cashier-webpush-'.uniqid('', true))
+            ->renotify(true)
             ->requireInteraction(true)
             ->data(['url' => $url])
             ->options(['TTL' => 3600]);
+
+        $firstImage = $this->imageUrls[0] ?? null;
+        if (is_string($firstImage) && $firstImage !== '') {
+            $message->image($firstImage);
+        }
+
+        return $message;
     }
 }
