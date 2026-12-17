@@ -19,6 +19,7 @@ const props = defineProps({
     fridgeBarcodeSaleEnabled: { type: Boolean, default: false },
     fridgeFifoCashierAlertEnabled: { type: Boolean, default: false },
     fridgeWasteEnabled: { type: Boolean, default: false },
+    fridgeExpiryWasteEnabled: { type: Boolean, default: false },
     categories: { type: Array, default: () => [] },
     branches: { type: Array, default: () => [] },
 });
@@ -53,6 +54,7 @@ const fridgeBarcodeSaleForm = useForm({
     enabled: !!props.fridgeBarcodeSaleEnabled,
     fifo_cashier_alert: !!props.fridgeFifoCashierAlertEnabled,
     fridge_waste: !!props.fridgeWasteEnabled,
+    fridge_expiry_waste: !!props.fridgeExpiryWasteEnabled,
 });
 
 watch(() => props.fixedSalaryWithdrawLimit, (value) => {
@@ -79,6 +81,7 @@ watch(() => props.fridgeBarcodeSaleEnabled, (value) => {
     if (!value) {
         fridgeBarcodeSaleForm.fifo_cashier_alert = false;
         fridgeBarcodeSaleForm.fridge_waste = false;
+        fridgeBarcodeSaleForm.fridge_expiry_waste = false;
     }
 });
 
@@ -94,6 +97,13 @@ watch(() => props.fridgeWasteEnabled, (value) => {
         return;
     }
     fridgeBarcodeSaleForm.fridge_waste = !!value;
+});
+
+watch(() => props.fridgeExpiryWasteEnabled, (value) => {
+    if (fridgeBarcodeSaleForm.processing) {
+        return;
+    }
+    fridgeBarcodeSaleForm.fridge_expiry_waste = !!value;
 });
 
 function submitSalaryWithdrawLimit() {
@@ -337,7 +347,7 @@ function saveBranchPrinters(branch) {
                             <span>
                                 <span class="font-bold block">إشعار الكاشير بوجود منتج أقدم</span>
                                 <span class="text-amber-900/80">
-                                    عند مسح وحدة أحدث وما زال نفس الصنف/المقاس موجوداً بتاريخ أقدم، يظهر تنبيه واضح للكاشير ليبيع الأقدم أولاً.
+                                    عند التفعيل يمكنك من شاشة التلاجة تحديد المنتجات التي يظهر لها التنبيه عند مسح وحدة أحدث ووجود وحدات أقدم بنفس الصنف/المقاس.
                                 </span>
                             </span>
                         </label>
@@ -352,6 +362,20 @@ function saveBranchPrinters(branch) {
                                 <span class="font-bold block">تفعيل كارت هالك أو هدر التلاجة</span>
                                 <span class="text-rose-900/80">
                                     يظهر كارت الهالك في لوحة الفرع (لمن له الصلاحية) لتسجيل الهالك بالتواريخ وخصمه من مخزون التلاجة. غير مفعّل افتراضياً.
+                                </span>
+                            </span>
+                        </label>
+
+                        <label class="flex items-start gap-3 text-sm text-rose-950 pt-2 border-t border-amber-200/80">
+                            <input
+                                v-model="fridgeBarcodeSaleForm.fridge_expiry_waste"
+                                type="checkbox"
+                                class="rounded border-rose-400 mt-0.5"
+                            />
+                            <span>
+                                <span class="font-bold block">هالك منتجات التلاجة المنتهية الصلاحية</span>
+                                <span class="text-rose-900/80">
+                                    عند التفعيل يمكنك من شاشة التلاجة تحديد مدة صلاحية بالأيام لكل منتج. إذا وُجدت وحدات منتهية في الفرع، يُجبر الكاشير عند فتح الشاشة على سحبها كهالك قبل البيع.
                                 </span>
                             </span>
                         </label>

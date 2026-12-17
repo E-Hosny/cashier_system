@@ -14,6 +14,7 @@ use App\Models\Product;
 use App\Models\Branch;
 use App\Models\Tenant;
 use App\Services\FridgeUnitBarcodeService;
+use App\Services\FridgeWasteService;
 use App\Support\BranchContext;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Dompdf\Options;
@@ -39,6 +40,7 @@ class CashierController extends Controller
     public function __construct(
         private FridgeInventoryService $fridgeService,
         private FridgeUnitBarcodeService $unitBarcodeService,
+        private FridgeWasteService $fridgeWasteService,
         private OrderRefundService $orderRefundService,
         private OfferMatchingService $offerMatchingService,
         private ProductAddonService $productAddonService,
@@ -68,6 +70,11 @@ class CashierController extends Controller
 
     $fridgeProducts = [];
     $fridgeSectionEnabled = false;
+    $fridgeExpiryWaste = [
+        'enabled' => false,
+        'remaining_count' => 0,
+        'groups' => [],
+    ];
     $tenant = Auth::user()?->tenant;
     $fridgeBarcodeSaleEnabled = (bool) ($tenant?->fridge_barcode_sale_enabled);
 
@@ -78,6 +85,7 @@ class CashierController extends Controller
             ->where('is_active', true)
             ->get();
         $fridgeSectionEnabled = $configs->isNotEmpty();
+        $fridgeExpiryWaste = $this->fridgeWasteService->expiredStockForBranch($tenant, $branchId);
 
         $stocks = BranchFridgeStock::query()
             ->where('branch_id', $branchId)
@@ -134,6 +142,7 @@ class CashierController extends Controller
         'fridgeProducts' => $fridgeProducts,
         'fridgeSectionEnabled' => $fridgeSectionEnabled,
         'fridgeBarcodeSaleEnabled' => $fridgeBarcodeSaleEnabled,
+        'fridgeExpiryWaste' => $fridgeExpiryWaste,
         'offers' => Offer::query()
             ->active()
             ->orderByDesc('priority')
@@ -175,7 +184,10 @@ class CashierController extends Controller
             return response()->json(['message' => 'كود الوحدة غير معروف.'], 422);
         }
 
-        $unit->loadMissing('product:id,name,category_id,size_variants,image');
+        $unit->loadMissing([
+            'product:id,name,category_id,size_variants,image',
+            'config:id,fifo_cashier_alert_enabled,shelf_life_days',
+        ]);
 
         if ((int) $unit->branch_id !== (int) $branchId) {
             return response()->json(['message' => 'هذا الكود لا يخص فرع الكاشير الحالي.'], 422);
@@ -183,6 +195,18 @@ class CashierController extends Controller
 
         if ($unit->status !== FridgeUnitBarcode::STATUS_IN_STOCK) {
             return response()->json(['message' => 'هذا الكود تم بيعه مسبقاً أو غير متاح.'], 422);
+        }
+
+        if (
+            $tenant->fridge_expiry_waste_enabled
+            && $this->fridgeWasteService->isUnitExpired(
+                $unit,
+                $unit->config?->shelf_life_days !== null ? (int) $unit->config->shelf_life_days : null
+            )
+        ) {
+            return response()->json([
+                'message' => 'هذه الوحدة منتهية الصلاحية — اسحبها أولاً من شاشة هالك المنتهي قبل البيع.',
+            ], 422);
         }
 
         $product = $unit->product;
@@ -200,7 +224,8 @@ class CashierController extends Controller
         }
 
         $fifoWarning = null;
-        if ($tenant->fridge_fifo_cashier_alert_enabled && $unit->coded_at) {
+        $fifoForProduct = (bool) ($unit->config?->fifo_cashier_alert_enabled ?? true);
+        if ($tenant->fridge_fifo_cashier_alert_enabled && $fifoForProduct && $unit->coded_at) {
             // مقارنة بيوم التكويد فقط — نفس اليوم لا يُعد أقدم/أحدث
             $scannedDate = $unit->coded_at->toDateString();
             $older = FridgeUnitBarcode::query()
@@ -264,6 +289,44 @@ class CashierController extends Controller
         ]);
     }
 
+    public function wasteExpiredFridgeUnit(Request $request)
+    {
+        abort_unless(Auth::user()?->can('cashier.use'), 403);
+        abort_unless(BranchContext::hasBranch(), 422);
+
+        $tenant = Auth::user()?->tenant;
+        if (! $tenant) {
+            return response()->json(['message' => 'تعذر تحديد الحساب.'], 422);
+        }
+
+        $data = $request->validate([
+            'unit_code' => 'required|string|max:64',
+            'note' => 'nullable|string|max:255',
+        ]);
+
+        try {
+            $result = $this->fridgeWasteService->wasteExpiredByUnitCode(
+                $tenant,
+                BranchContext::requireId(),
+                $data['unit_code'],
+                Auth::user(),
+                $data['note'] ?? null
+            );
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        $short = $result['wasted']['short_code'] ?? null;
+
+        return response()->json([
+            'success' => true,
+            'message' => 'تم سحب الوحدة المنتهية كهالك'
+                .($short ? ' · '.$short : '')
+                .'.',
+            'wasted' => $result['wasted'],
+            'expiry_waste' => $result['expiry_waste'],
+        ]);
+    }
 
     public function store(Request $request)
     {

@@ -166,6 +166,8 @@ Route::middleware([
         Route::post('/raw-materials/fridge/configs/{config}/restore', [FridgeController::class, 'restoreConfig'])->name('admin.fridge.configs.restore');
         Route::post('/raw-materials/fridge/configs/{config}/closing-count-exclusion', [FridgeController::class, 'toggleClosingCountExclusion'])->name('admin.fridge.configs.closing-count-exclusion');
         Route::post('/raw-materials/fridge/configs/{config}/barcode-sale-exclusion', [FridgeController::class, 'toggleBarcodeSaleExclusion'])->name('admin.fridge.configs.barcode-sale-exclusion');
+        Route::post('/raw-materials/fridge/configs/{config}/fifo-cashier-alert', [FridgeController::class, 'toggleFifoCashierAlert'])->name('admin.fridge.configs.fifo-cashier-alert');
+        Route::post('/raw-materials/fridge/configs/{config}/shelf-life', [FridgeController::class, 'updateShelfLife'])->name('admin.fridge.configs.shelf-life');
         Route::delete('/raw-materials/fridge/configs/{config}', [FridgeController::class, 'destroyConfig'])->name('admin.fridge.configs.destroy');
         Route::post('/raw-materials/fridge/combined-labels', [FridgeController::class, 'storeCombinedLabel'])->name('admin.fridge.combined-labels.store');
         Route::post('/raw-materials/fridge/configs/{config}/labels', [FridgeController::class, 'storeLabel'])->name('admin.fridge.labels.store');
@@ -406,6 +408,7 @@ Route::middleware([
         Route::middleware(['permission:cashier.use'])->group(function () {
             Route::get('/cashier', [CashierController::class, 'index'])->name('cashier.index');
             Route::post('/cashier/scan-fridge-unit', [CashierController::class, 'scanFridgeUnit'])->name('cashier.scan-fridge-unit');
+            Route::post('/cashier/fridge-expiry-waste', [CashierController::class, 'wasteExpiredFridgeUnit'])->name('cashier.fridge-expiry-waste');
             Route::post('/store-order', [CashierController::class, 'store'])->name('cashier.store');
             Route::get('/invoice/{orderId}', [CashierController::class, 'invoice'])->name('invoice.show');
             Route::get('/invoice-html/{orderId}', [CashierController::class, 'invoiceHtml']);

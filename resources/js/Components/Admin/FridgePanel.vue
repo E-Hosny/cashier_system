@@ -12,12 +12,21 @@ const props = defineProps({
     canDirectAssign: { type: Boolean, default: false },
     hubBranches: { type: Array, default: () => [] },
     fridgeBarcodeSaleEnabled: { type: Boolean, default: false },
+    fridgeFifoCashierAlertEnabled: { type: Boolean, default: false },
+    fridgeExpiryWasteEnabled: { type: Boolean, default: false },
     viewScope: { type: String, default: 'central' },
 });
 
 const page = usePage();
 const configs = ref([...(props.fridge?.configs || [])]);
 const archivedConfigs = ref([...(props.fridge?.archivedConfigs || [])]);
+const shelfLifeModal = ref({
+    open: false,
+    configId: null,
+    productName: '',
+    days: '',
+    enabled: false,
+});
 const showConfigForm = ref(false);
 const editingConfig = ref(null);
 const printModal = ref({
@@ -416,6 +425,55 @@ function toggleBarcodeSaleExclusion(cfg) {
     router.post(route('admin.fridge.configs.barcode-sale-exclusion', cfg.id), {}, { preserveScroll: true });
 }
 
+function toggleFifoCashierAlert(cfg) {
+    const next = !cfg.fifo_cashier_alert_enabled;
+    const msg = next
+        ? 'تفعيل تنبيه FIFO لهذا المنتج عند مسح وحدة أحدث ووجود وحدات أقدم؟'
+        : 'إيقاف تنبيه FIFO لهذا المنتج في الكاشير؟';
+    if (!confirm(msg)) return;
+    router.post(route('admin.fridge.configs.fifo-cashier-alert', cfg.id), {}, { preserveScroll: true });
+}
+
+function openShelfLifeModal(cfg) {
+    const days = cfg.shelf_life_days != null ? Number(cfg.shelf_life_days) : null;
+    shelfLifeModal.value = {
+        open: true,
+        configId: cfg.id,
+        productName: cfg.product_name + (cfg.size ? ` (${translateSize(cfg.size)})` : ''),
+        days: days ? String(days) : '2',
+        enabled: !!days,
+    };
+}
+
+function closeShelfLifeModal() {
+    shelfLifeModal.value.open = false;
+}
+
+function saveShelfLifeFromModal() {
+    const modal = shelfLifeModal.value;
+    if (!modal.configId) return;
+
+    let next = null;
+    if (modal.enabled) {
+        next = parseInt(String(modal.days || '').trim(), 10);
+        if (!Number.isFinite(next) || next < 1 || next > 90) {
+            alert('أدخل عدد أيام بين 1 و 90.');
+            return;
+        }
+    }
+
+    router.post(
+        route('admin.fridge.configs.shelf-life', modal.configId),
+        { shelf_life_days: next },
+        {
+            preserveScroll: true,
+            onSuccess: () => {
+                shelfLifeModal.value.open = false;
+            },
+        }
+    );
+}
+
 function openPrint(cfg) {
     printModal.value = {
         open: true,
@@ -723,29 +781,74 @@ function formatSalesQty(n) {
                 :class="{ 'ring-2 ring-cyan-200': rowSelection[cfg.id]?.selected }"
             >
                 <div class="flex items-start justify-between gap-3">
-                    <div>
-                        <div class="font-bold text-gray-900">
-                            {{ cfg.product_name }}
-                            <span
-                                v-if="cfg.exclude_from_closing_count"
-                                class="mr-2 text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold"
+                    <div class="min-w-0 flex-1">
+                        <div class="font-bold text-gray-900">{{ cfg.product_name }}</div>
+                        <div class="text-sm text-gray-600 mt-1">المقاس: {{ translateSize(cfg.size) }}</div>
+                        <div v-if="canToggleClosingExclusion" class="mt-2 flex flex-wrap gap-1.5">
+                            <button
+                                type="button"
+                                class="fridge-flag"
+                                :class="cfg.exclude_from_closing_count ? 'fridge-flag--muted' : 'fridge-flag--indigo'"
+                                :title="cfg.exclude_from_closing_count ? 'معاد للجرد' : 'استثناء من الجرد'"
+                                @click="toggleClosingCountExclusion(cfg)"
                             >
-                                مستثنى من الجرد
+                                {{ cfg.exclude_from_closing_count ? 'مستثنى جرد' : 'في الجرد' }}
+                            </button>
+                            <button
+                                v-if="fridgeBarcodeSaleEnabled"
+                                type="button"
+                                class="fridge-flag"
+                                :class="cfg.exclude_from_barcode_sale ? 'fridge-flag--muted' : 'fridge-flag--cyan'"
+                                :title="cfg.exclude_from_barcode_sale ? 'إلزام الباركود' : 'استثناء من الباركود'"
+                                @click="toggleBarcodeSaleExclusion(cfg)"
+                            >
+                                {{ cfg.exclude_from_barcode_sale ? 'بيع يدوي' : 'باركود' }}
+                            </button>
+                            <button
+                                v-if="fridgeFifoCashierAlertEnabled"
+                                type="button"
+                                class="fridge-flag"
+                                :class="cfg.fifo_cashier_alert_enabled !== false ? 'fridge-flag--amber' : 'fridge-flag--muted'"
+                                :title="cfg.fifo_cashier_alert_enabled !== false ? 'إيقاف تنبيه FIFO' : 'تفعيل تنبيه FIFO'"
+                                @click="toggleFifoCashierAlert(cfg)"
+                            >
+                                {{ cfg.fifo_cashier_alert_enabled !== false ? 'FIFO' : 'بدون FIFO' }}
+                            </button>
+                            <button
+                                v-if="fridgeExpiryWasteEnabled"
+                                type="button"
+                                class="fridge-flag"
+                                :class="cfg.shelf_life_days ? 'fridge-flag--rose' : 'fridge-flag--muted'"
+                                title="تعديل صلاحية المنتج"
+                                @click="openShelfLifeModal(cfg)"
+                            >
+                                {{ cfg.shelf_life_days ? `صلاحية ${cfg.shelf_life_days} يوم` : 'بدون صلاحية' }}
+                            </button>
+                        </div>
+                        <div v-else class="mt-2 flex flex-wrap gap-1.5">
+                            <span v-if="cfg.exclude_from_closing_count" class="fridge-flag fridge-flag--muted">مستثنى جرد</span>
+                            <span
+                                v-if="fridgeBarcodeSaleEnabled"
+                                class="fridge-flag"
+                                :class="cfg.exclude_from_barcode_sale ? 'fridge-flag--muted' : 'fridge-flag--cyan'"
+                            >
+                                {{ cfg.exclude_from_barcode_sale ? 'بيع يدوي' : 'باركود' }}
                             </span>
                             <span
-                                v-if="fridgeBarcodeSaleEnabled && cfg.exclude_from_barcode_sale"
-                                class="mr-2 text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold"
+                                v-if="fridgeFifoCashierAlertEnabled"
+                                class="fridge-flag"
+                                :class="cfg.fifo_cashier_alert_enabled !== false ? 'fridge-flag--amber' : 'fridge-flag--muted'"
                             >
-                                بدون باركود بيع
+                                {{ cfg.fifo_cashier_alert_enabled !== false ? 'FIFO' : 'بدون FIFO' }}
                             </span>
                             <span
-                                v-else-if="fridgeBarcodeSaleEnabled"
-                                class="mr-2 text-[10px] px-2 py-0.5 rounded-full bg-cyan-100 text-cyan-800 font-bold"
+                                v-if="fridgeExpiryWasteEnabled"
+                                class="fridge-flag"
+                                :class="cfg.shelf_life_days ? 'fridge-flag--rose' : 'fridge-flag--muted'"
                             >
-                                بيع بالباركود
+                                {{ cfg.shelf_life_days ? `صلاحية ${cfg.shelf_life_days} يوم` : 'بدون صلاحية' }}
                             </span>
                         </div>
-                        <div class="text-sm text-gray-600 mt-1">المقاس: {{ translateSize(cfg.size) }}</div>
                     </div>
                     <div v-if="canManage && isCentralView">
                         <input v-model="rowSelection[cfg.id].selected" type="checkbox" class="rounded mt-1" />
@@ -800,24 +903,6 @@ function formatSalesQty(n) {
                 <div v-if="canManage && isCentralView" class="mt-3 flex flex-wrap gap-2 justify-end">
                     <button type="button" class="btn-green text-xs" @click="openPrint(cfg)">تكويد</button>
                     <button type="button" class="btn-yellow text-xs" @click="openEditConfig(cfg)">تعديل</button>
-                    <button
-                        v-if="canToggleClosingExclusion"
-                        type="button"
-                        class="text-xs font-bold py-1 px-3 rounded-lg text-white"
-                        :class="cfg.exclude_from_closing_count ? 'bg-slate-600 hover:bg-slate-700' : 'bg-indigo-600 hover:bg-indigo-700'"
-                        @click="toggleClosingCountExclusion(cfg)"
-                    >
-                        {{ cfg.exclude_from_closing_count ? 'مُستثنى من الجرد' : 'استثناء من الجرد' }}
-                    </button>
-                    <button
-                        v-if="fridgeBarcodeSaleEnabled && canToggleClosingExclusion"
-                        type="button"
-                        class="text-xs font-bold py-1 px-3 rounded-lg text-white"
-                        :class="cfg.exclude_from_barcode_sale ? 'bg-slate-600 hover:bg-slate-700' : 'bg-emerald-600 hover:bg-emerald-700'"
-                        @click="toggleBarcodeSaleExclusion(cfg)"
-                    >
-                        {{ cfg.exclude_from_barcode_sale ? 'بدون باركود بيع' : 'استثناء من الباركود' }}
-                    </button>
                     <button type="button" class="btn-amber text-xs" @click="archiveConfig(cfg.id)">أرشفة</button>
                 </div>
 
@@ -870,26 +955,73 @@ function formatSalesQty(n) {
                         <td v-if="canManage && isCentralView" class="p-3 text-center">
                             <input v-model="rowSelection[cfg.id].selected" type="checkbox" class="rounded" />
                         </td>
-                        <td class="p-3 font-semibold">
-                            {{ cfg.product_name }}
-                            <span
-                                v-if="cfg.exclude_from_closing_count"
-                                class="mr-2 text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold"
-                            >
-                                مستثنى من جرد التقفيلة
-                            </span>
-                            <span
-                                v-if="fridgeBarcodeSaleEnabled && cfg.exclude_from_barcode_sale"
-                                class="mr-2 text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold"
-                            >
-                                بدون باركود بيع
-                            </span>
-                            <span
-                                v-else-if="fridgeBarcodeSaleEnabled"
-                                class="mr-2 text-[10px] px-2 py-0.5 rounded-full bg-cyan-100 text-cyan-800 font-bold"
-                            >
-                                بيع بالباركود
-                            </span>
+                        <td class="p-3">
+                            <div class="font-semibold text-gray-900">{{ cfg.product_name }}</div>
+                            <div v-if="canToggleClosingExclusion" class="mt-1.5 flex flex-wrap gap-1.5">
+                                <button
+                                    type="button"
+                                    class="fridge-flag"
+                                    :class="cfg.exclude_from_closing_count ? 'fridge-flag--muted' : 'fridge-flag--indigo'"
+                                    :title="cfg.exclude_from_closing_count ? 'إعادة للمنتج للجرد' : 'استثناء من الجرد'"
+                                    @click="toggleClosingCountExclusion(cfg)"
+                                >
+                                    {{ cfg.exclude_from_closing_count ? 'مستثنى جرد' : 'في الجرد' }}
+                                </button>
+                                <button
+                                    v-if="fridgeBarcodeSaleEnabled"
+                                    type="button"
+                                    class="fridge-flag"
+                                    :class="cfg.exclude_from_barcode_sale ? 'fridge-flag--muted' : 'fridge-flag--cyan'"
+                                    :title="cfg.exclude_from_barcode_sale ? 'إلزام الباركود' : 'استثناء من الباركود'"
+                                    @click="toggleBarcodeSaleExclusion(cfg)"
+                                >
+                                    {{ cfg.exclude_from_barcode_sale ? 'بيع يدوي' : 'باركود' }}
+                                </button>
+                                <button
+                                    v-if="fridgeFifoCashierAlertEnabled"
+                                    type="button"
+                                    class="fridge-flag"
+                                    :class="cfg.fifo_cashier_alert_enabled !== false ? 'fridge-flag--amber' : 'fridge-flag--muted'"
+                                    :title="cfg.fifo_cashier_alert_enabled !== false ? 'إيقاف تنبيه FIFO' : 'تفعيل تنبيه FIFO'"
+                                    @click="toggleFifoCashierAlert(cfg)"
+                                >
+                                    {{ cfg.fifo_cashier_alert_enabled !== false ? 'FIFO' : 'بدون FIFO' }}
+                                </button>
+                                <button
+                                    v-if="fridgeExpiryWasteEnabled"
+                                    type="button"
+                                    class="fridge-flag"
+                                    :class="cfg.shelf_life_days ? 'fridge-flag--rose' : 'fridge-flag--muted'"
+                                    title="تعديل صلاحية المنتج"
+                                    @click="openShelfLifeModal(cfg)"
+                                >
+                                    {{ cfg.shelf_life_days ? `صلاحية ${cfg.shelf_life_days} يوم` : 'بدون صلاحية' }}
+                                </button>
+                            </div>
+                            <div v-else class="mt-1.5 flex flex-wrap gap-1.5">
+                                <span v-if="cfg.exclude_from_closing_count" class="fridge-flag fridge-flag--muted">مستثنى جرد</span>
+                                <span
+                                    v-if="fridgeBarcodeSaleEnabled"
+                                    class="fridge-flag"
+                                    :class="cfg.exclude_from_barcode_sale ? 'fridge-flag--muted' : 'fridge-flag--cyan'"
+                                >
+                                    {{ cfg.exclude_from_barcode_sale ? 'بيع يدوي' : 'باركود' }}
+                                </span>
+                                <span
+                                    v-if="fridgeFifoCashierAlertEnabled"
+                                    class="fridge-flag"
+                                    :class="cfg.fifo_cashier_alert_enabled !== false ? 'fridge-flag--amber' : 'fridge-flag--muted'"
+                                >
+                                    {{ cfg.fifo_cashier_alert_enabled !== false ? 'FIFO' : 'بدون FIFO' }}
+                                </span>
+                                <span
+                                    v-if="fridgeExpiryWasteEnabled"
+                                    class="fridge-flag"
+                                    :class="cfg.shelf_life_days ? 'fridge-flag--rose' : 'fridge-flag--muted'"
+                                >
+                                    {{ cfg.shelf_life_days ? `صلاحية ${cfg.shelf_life_days} يوم` : 'بدون صلاحية' }}
+                                </span>
+                            </div>
                         </td>
                         <td class="p-3">{{ translateSize(cfg.size) }}</td>
                         <td class="p-3">
@@ -939,7 +1071,7 @@ function formatSalesQty(n) {
                             </ul>
                             <p v-else-if="isCentralView && !(cfg.sales_avg_daily > 0) && !(cfg.stock_qty > 0)" class="text-xs text-gray-400 mt-1">—</p>
                         </td>
-                        <td v-if="canManage && isCentralView" class="p-3 text-center">
+                        <td v-if="canManage && isCentralView" class="p-3 text-center whitespace-nowrap">
                             <div v-if="rowSelection[cfg.id]?.selected" class="mb-2">
                                 <label class="text-xs text-gray-600">كمية التكويد:</label>
                                 <input
@@ -950,28 +1082,10 @@ function formatSalesQty(n) {
                                     class="w-16 border rounded p-1 text-center text-xs mr-1"
                                 />
                             </div>
-                            <div class="space-x-1 space-x-reverse">
-                            <button type="button" class="btn-green text-xs" @click="openPrint(cfg)">تكويد</button>
-                            <button type="button" class="btn-yellow text-xs" @click="openEditConfig(cfg)">تعديل</button>
-                            <button
-                                v-if="canToggleClosingExclusion"
-                                type="button"
-                                class="text-xs font-bold py-1 px-3 rounded-lg text-white"
-                                :class="cfg.exclude_from_closing_count ? 'bg-slate-600 hover:bg-slate-700' : 'bg-indigo-600 hover:bg-indigo-700'"
-                                @click="toggleClosingCountExclusion(cfg)"
-                            >
-                                {{ cfg.exclude_from_closing_count ? 'مُستثنى من الجرد' : 'استثناء من الجرد' }}
-                            </button>
-                            <button
-                                v-if="fridgeBarcodeSaleEnabled && canToggleClosingExclusion"
-                                type="button"
-                                class="text-xs font-bold py-1 px-3 rounded-lg text-white"
-                                :class="cfg.exclude_from_barcode_sale ? 'bg-slate-600 hover:bg-slate-700' : 'bg-emerald-600 hover:bg-emerald-700'"
-                                @click="toggleBarcodeSaleExclusion(cfg)"
-                            >
-                                {{ cfg.exclude_from_barcode_sale ? 'بدون باركود بيع' : 'استثناء من الباركود' }}
-                            </button>
-                            <button type="button" class="btn-amber text-xs" @click="archiveConfig(cfg.id)">أرشفة</button>
+                            <div class="inline-flex flex-wrap items-center justify-center gap-1.5">
+                                <button type="button" class="btn-green text-xs" @click="openPrint(cfg)">تكويد</button>
+                                <button type="button" class="btn-yellow text-xs" @click="openEditConfig(cfg)">تعديل</button>
+                                <button type="button" class="btn-amber text-xs" @click="archiveConfig(cfg.id)">أرشفة</button>
                             </div>
                         </td>
                         <td v-if="canEditBranchStock" class="p-3 text-center whitespace-nowrap">
@@ -1079,6 +1193,47 @@ function formatSalesQty(n) {
                         </tr>
                     </tbody>
                 </table>
+            </div>
+        </div>
+
+        <div
+            v-if="shelfLifeModal.open"
+            class="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4"
+            @click.self="closeShelfLifeModal"
+        >
+            <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-5 space-y-4" dir="rtl">
+                <div>
+                    <h3 class="text-lg font-black text-gray-900">صلاحية منتج التلاجة</h3>
+                    <p class="text-sm text-gray-600 mt-1">{{ shelfLifeModal.productName }}</p>
+                </div>
+
+                <label class="flex items-start gap-3 text-sm text-gray-800">
+                    <input v-model="shelfLifeModal.enabled" type="checkbox" class="rounded border-rose-400 mt-0.5" />
+                    <span>
+                        <span class="font-bold block">تفعيل صلاحية لهذا المنتج</span>
+                        <span class="text-gray-500">إذا أوقفت الخيار يبقى بدون صلاحية كما كان.</span>
+                    </span>
+                </label>
+
+                <div v-if="shelfLifeModal.enabled">
+                    <label class="block text-sm font-bold text-gray-800 mb-1">عدد الأيام من تاريخ التكويد</label>
+                    <input
+                        v-model="shelfLifeModal.days"
+                        type="number"
+                        min="1"
+                        max="90"
+                        class="w-full rounded-xl border-rose-300 text-center text-lg font-black"
+                        @keydown.enter.prevent="saveShelfLifeFromModal"
+                    />
+                    <p class="text-xs text-gray-500 mt-1">مثال: 2 يوم → بعد يومين من التكويد تُعتبر الوحدة منتهية.</p>
+                </div>
+
+                <div class="flex gap-2 justify-end pt-1">
+                    <button type="button" class="btn-gray text-sm" @click="closeShelfLifeModal">إلغاء</button>
+                    <button type="button" class="bg-rose-600 hover:bg-rose-700 text-white font-bold py-2 px-4 rounded-lg text-sm" @click="saveShelfLifeFromModal">
+                        حفظ
+                    </button>
+                </div>
             </div>
         </div>
 
@@ -1282,4 +1437,25 @@ function formatSalesQty(n) {
 .btn-yellow { @apply bg-yellow-500 hover:bg-yellow-600 text-white font-bold py-1 px-3 rounded-lg; }
 .btn-amber { @apply bg-amber-600 hover:bg-amber-700 text-white font-bold py-1 px-3 rounded-lg; }
 .btn-red { @apply bg-red-600 hover:bg-red-700 text-white font-bold py-1 px-3 rounded-lg; }
+.fridge-flag {
+    @apply inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-bold leading-none transition;
+}
+button.fridge-flag {
+    @apply cursor-pointer hover:opacity-90;
+}
+.fridge-flag--indigo {
+    @apply border-indigo-200 bg-indigo-50 text-indigo-800;
+}
+.fridge-flag--cyan {
+    @apply border-cyan-200 bg-cyan-50 text-cyan-800;
+}
+.fridge-flag--amber {
+    @apply border-amber-200 bg-amber-50 text-amber-900;
+}
+.fridge-flag--muted {
+    @apply border-slate-200 bg-slate-100 text-slate-600;
+}
+.fridge-flag--rose {
+    @apply border-rose-200 bg-rose-50 text-rose-900;
+}
 </style>

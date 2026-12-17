@@ -143,6 +143,9 @@ class RawMaterialController extends Controller
             'branchDetail' => $branchDetail,
             'fridge' => FridgeController::buildIndexPayload($fridgeBranchId, $salesFilters),
             'fridgeBarcodeSaleEnabled' => (bool) ($tenant?->fridge_barcode_sale_enabled),
+            'fridgeFifoCashierAlertEnabled' => (bool) ($tenant?->fridge_fifo_cashier_alert_enabled),
+            'fridgeExpiryWasteEnabled' => (bool) ($tenant?->fridge_barcode_sale_enabled)
+                && (bool) ($tenant?->fridge_expiry_waste_enabled),
             'filters' => [
                 'category_id' => $categoryId,
                 'view_scope' => $viewScope,

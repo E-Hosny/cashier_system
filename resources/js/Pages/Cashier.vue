@@ -388,6 +388,105 @@
       </div>
     </div>
 
+    <!-- هالك إجباري: منتجات تلاجة منتهية الصلاحية -->
+    <div
+      v-if="showExpiryWasteModal"
+      class="fixed inset-0 bg-black/80 z-[200] flex items-center justify-center p-3 sm:p-4"
+    >
+      <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] overflow-hidden border-4 border-rose-500 flex flex-col" dir="rtl">
+        <div class="p-4 sm:p-5 border-b border-rose-100 bg-rose-50">
+          <div class="text-center">
+            <div class="inline-flex items-center justify-center w-14 h-14 rounded-full bg-rose-100 text-3xl mb-2">⛔</div>
+            <h3 class="text-lg sm:text-xl font-black text-rose-950">منتجات منتهية الصلاحية في التلاجة</h3>
+            <div class="mt-3 inline-flex flex-col items-center rounded-2xl border-2 border-rose-400 bg-white px-6 py-3 shadow-sm">
+              <span class="text-xs font-bold text-rose-700">المتبقي للسحب</span>
+              <span class="text-4xl font-black text-rose-700 leading-none mt-1 tabular-nums">{{ expiryWasteState.remaining_count }}</span>
+              <span class="text-sm font-bold text-rose-800 mt-1">وحدة منتهية</span>
+            </div>
+            <p class="text-sm text-rose-900 mt-3 leading-relaxed font-semibold">
+              اسحب كل الوحدات المنتهية كهالك من التلاجة قبل استخدام الكاشير.
+              امسح الباركود أو الرقم الرباعي من الاستيكر على المنتج.
+            </p>
+          </div>
+        </div>
+
+        <div class="p-4 sm:p-5 space-y-3 overflow-y-auto flex-1">
+          <div class="rounded-xl border-2 border-rose-300 bg-rose-50 p-3 space-y-2">
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input
+                ref="expiryWasteScanInput"
+                v-model="expiryWasteScanCode"
+                type="text"
+                autocomplete="off"
+                autocapitalize="characters"
+                placeholder="امسح باركود الوحدة (FU…)"
+                class="flex-1 rounded-xl border-rose-300 text-base font-mono tracking-wide focus:border-rose-500 focus:ring-rose-500"
+                :disabled="expiryWasteLoading"
+                @input="onExpiryWasteScanInput"
+                @keydown.enter.prevent="submitExpiryWasteScan"
+              />
+              <input
+                ref="expiryWasteShortInput"
+                v-model="expiryWasteShortCode"
+                type="text"
+                inputmode="numeric"
+                pattern="[0-9]*"
+                maxlength="4"
+                autocomplete="off"
+                placeholder="1234"
+                class="w-full sm:w-[5.5rem] rounded-xl border-rose-400 text-center text-xl font-black font-mono tracking-widest focus:border-rose-500 focus:ring-rose-500"
+                :disabled="expiryWasteLoading"
+                @input="onExpiryWasteShortInput"
+                @keydown.enter.prevent="submitExpiryWasteShort"
+              />
+              <button
+                type="button"
+                class="bg-rose-600 hover:bg-rose-700 text-white font-bold px-4 py-2.5 rounded-xl disabled:opacity-50"
+                :disabled="expiryWasteLoading || (!String(expiryWasteScanCode || '').trim() && String(expiryWasteShortCode || '').length !== 4)"
+                @click="String(expiryWasteShortCode || '').length === 4 ? submitExpiryWasteShort() : submitExpiryWasteScan()"
+              >
+                {{ expiryWasteLoading ? 'جاري السحب...' : 'سحب هالك' }}
+              </button>
+            </div>
+            <p v-if="expiryWasteError" class="text-sm font-bold text-rose-700">{{ expiryWasteError }}</p>
+            <p v-else-if="expiryWasteSuccess" class="text-sm font-bold text-emerald-800">{{ expiryWasteSuccess }}</p>
+          </div>
+
+          <div v-if="!(expiryWasteState.groups || []).length" class="text-center text-sm text-gray-500 py-6">
+            لا توجد وحدات منتهية متبقية.
+          </div>
+          <div v-else class="space-y-2">
+            <div
+              v-for="group in expiryWasteState.groups"
+              :key="group.key"
+              class="rounded-xl border border-rose-200 bg-white p-3 flex items-center gap-3"
+            >
+              <div class="shrink-0 w-14 h-14 rounded-xl bg-rose-600 text-white flex flex-col items-center justify-center">
+                <span class="text-2xl font-black leading-none tabular-nums">{{ group.quantity }}</span>
+                <span class="text-[10px] font-bold mt-0.5">وحدة</span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="font-bold text-gray-900">
+                  {{ group.product_name }}
+                  <span v-if="group.size" class="text-gray-500 font-medium">· {{ translateSize(group.size) }}</span>
+                </div>
+                <div class="mt-1 flex flex-wrap gap-2 text-xs">
+                  <span class="font-mono bg-gray-50 border rounded px-2 py-0.5">{{ group.coded_at }}</span>
+                  <span class="rounded px-2 py-0.5 font-bold bg-rose-100 text-rose-900">
+                    {{ group.age_label }} · صلاحية {{ group.shelf_life_days }} يوم
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="p-3 border-t border-rose-100 bg-rose-50 text-center text-sm text-rose-900 font-black">
+          متبقي {{ expiryWasteState.remaining_count }} وحدة — لا يمكن الإغلاق قبل سحب الكل
+        </div>
+      </div>
+    </div>
+
     <!-- تنبيه FIFO: منتج أقدم في التلاجة -->
     <div
       v-if="showFifoWarningModal"
@@ -792,6 +891,10 @@ export default {
     fridgeProducts: { type: Array, default: () => [] },
     fridgeSectionEnabled: { type: Boolean, default: false },
     fridgeBarcodeSaleEnabled: { type: Boolean, default: false },
+    fridgeExpiryWaste: {
+      type: Object,
+      default: () => ({ enabled: false, remaining_count: 0, groups: [] }),
+    },
     offers: { type: Array, default: () => [] },
   },
   data() {
@@ -807,6 +910,18 @@ export default {
       fridgeUnitScanTimer: null,
       showFifoWarningModal: false,
       fifoWarning: null,
+      expiryWasteState: {
+        enabled: false,
+        remaining_count: 0,
+        groups: [],
+      },
+      showExpiryWasteModal: false,
+      expiryWasteScanCode: '',
+      expiryWasteShortCode: '',
+      expiryWasteLoading: false,
+      expiryWasteError: '',
+      expiryWasteSuccess: '',
+      expiryWasteScanTimer: null,
       rawCart: [],
       orderId: null,
       iframeVisible: false,
@@ -1740,11 +1855,107 @@ export default {
     },
     handleEscape(e) {
       if (e.key === 'Escape') {
+        if (this.showExpiryWasteModal) {
+          return;
+        }
         if (this.showRefundModal) {
           this.closeRefundModal();
           return;
         }
         this.closeIframe();
+      }
+    },
+    syncExpiryWasteFromProp(value) {
+      const payload = value || { enabled: false, remaining_count: 0, groups: [] };
+      this.expiryWasteState = {
+        enabled: !!payload.enabled,
+        remaining_count: Number(payload.remaining_count || 0),
+        groups: payload.groups || [],
+      };
+      this.showExpiryWasteModal = this.expiryWasteState.enabled && this.expiryWasteState.remaining_count > 0;
+      if (this.showExpiryWasteModal) {
+        this.$nextTick(() => this.focusExpiryWasteScan());
+      }
+    },
+    focusExpiryWasteScan(source = 'barcode') {
+      this.$nextTick(() => {
+        const el = source === 'short' ? this.$refs.expiryWasteShortInput : this.$refs.expiryWasteScanInput;
+        if (el) {
+          el.focus();
+          el.select?.();
+        }
+      });
+    },
+    clearExpiryWasteScanTimer() {
+      if (this.expiryWasteScanTimer) {
+        clearTimeout(this.expiryWasteScanTimer);
+        this.expiryWasteScanTimer = null;
+      }
+    },
+    onExpiryWasteScanInput() {
+      this.clearExpiryWasteScanTimer();
+      const code = String(this.expiryWasteScanCode || '').trim().toUpperCase();
+      const looksComplete = /^FU[A-Z0-9]{8,}$/i.test(code) || code.length >= 10;
+      if (!looksComplete) return;
+      this.expiryWasteScanTimer = setTimeout(() => {
+        this.submitExpiryWasteScan();
+      }, 120);
+    },
+    onExpiryWasteShortInput() {
+      this.expiryWasteShortCode = String(this.expiryWasteShortCode || '').replace(/\D/g, '').slice(0, 4);
+      if (this.expiryWasteShortCode.length === 4) {
+        this.submitExpiryWasteShort();
+      }
+    },
+    submitExpiryWasteShort() {
+      const code = String(this.expiryWasteShortCode || '').replace(/\D/g, '').slice(0, 4);
+      if (code.length !== 4) return;
+      this.expiryWasteShortCode = '';
+      this.submitExpiryWasteWithCode(code, 'short');
+    },
+    submitExpiryWasteScan() {
+      this.clearExpiryWasteScanTimer();
+      const code = String(this.expiryWasteScanCode || '').trim();
+      if (!code) return;
+      this.expiryWasteScanCode = '';
+      this.submitExpiryWasteWithCode(code, 'barcode');
+    },
+    async submitExpiryWasteWithCode(code, source = 'barcode') {
+      if (this.expiryWasteLoading) return;
+      const scanValue = String(code || '').trim();
+      if (!scanValue) return;
+
+      this.expiryWasteLoading = true;
+      this.expiryWasteError = '';
+      this.expiryWasteSuccess = '';
+
+      try {
+        const res = await axios.post(
+          route('cashier.fridge-expiry-waste'),
+          { unit_code: scanValue },
+          { headers: { Accept: 'application/json' } }
+        );
+        this.expiryWasteSuccess = res.data?.message || 'تم سحب الوحدة كهالك.';
+        const next = res.data?.expiry_waste || { enabled: true, remaining_count: 0, groups: [] };
+        this.expiryWasteState = {
+          enabled: !!next.enabled,
+          remaining_count: Number(next.remaining_count || 0),
+          groups: next.groups || [],
+        };
+        if (this.expiryWasteState.remaining_count <= 0) {
+          this.showExpiryWasteModal = false;
+          this.expiryWasteSuccess = '';
+          if (this.fridgeBarcodeSaleEnabled) {
+            this.focusFridgeUnitScan();
+          }
+        } else {
+          this.focusExpiryWasteScan(source);
+        }
+      } catch (err) {
+        this.expiryWasteError = err?.response?.data?.message || 'تعذر سحب هذه الوحدة كهالك.';
+        this.focusExpiryWasteScan(source);
+      } finally {
+        this.expiryWasteLoading = false;
       }
     },
     handleIframeMessage(e) {
@@ -2025,27 +2236,26 @@ export default {
   },
   beforeUnmount() {
     this.clearFridgeUnitScanTimer();
+    this.clearExpiryWasteScanTimer();
   },
   mounted() {
     this.initializeProducts();
     this.initializeFridgeProducts();
+    this.syncExpiryWasteFromProp(this.fridgeExpiryWaste);
     document.addEventListener('keydown', this.handleEscape);
     window.addEventListener('message', this.handleIframeMessage);
-    if (this.fridgeBarcodeSaleEnabled) {
+    if (!this.showExpiryWasteModal && this.fridgeBarcodeSaleEnabled) {
       this.focusFridgeUnitScan();
     }
-    
+
     // الحصول على الوردية الحالية
     this.getCurrentShift();
-    
-
-    
-
   },
   beforeDestroy() {
     document.removeEventListener('keydown', this.handleEscape);
     window.removeEventListener('message', this.handleIframeMessage);
     this.clearRefundSearchDebounce();
+    this.clearExpiryWasteScanTimer();
   },
   watch: {
       products() {
@@ -2054,6 +2264,12 @@ export default {
       fridgeProducts: {
           handler() {
               this.initializeFridgeProducts();
+          },
+          deep: true,
+      },
+      fridgeExpiryWaste: {
+          handler(value) {
+              this.syncExpiryWasteFromProp(value);
           },
           deep: true,
       },

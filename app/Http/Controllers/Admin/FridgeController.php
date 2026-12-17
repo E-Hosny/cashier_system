@@ -85,6 +85,8 @@ class FridgeController extends Controller
                 'is_active' => (bool) $c->is_active,
                 'exclude_from_closing_count' => (bool) $c->exclude_from_closing_count,
                 'exclude_from_barcode_sale' => (bool) $c->exclude_from_barcode_sale,
+                'fifo_cashier_alert_enabled' => (bool) ($c->fifo_cashier_alert_enabled ?? true),
+                'shelf_life_days' => $c->shelf_life_days !== null ? (int) $c->shelf_life_days : null,
                 'ingredient_rules' => $c->ingredientRules->map(fn ($r) => [
                     'raw_material_id' => $r->raw_material_id,
                     'name' => $r->rawMaterial?->name,
@@ -675,6 +677,72 @@ class FridgeController extends Controller
             $config->exclude_from_barcode_sale
                 ? 'تم استثناء المنتج من البيع بالباركود — يمكن إضافته يدوياً من الكاشير.'
                 : 'المنتج يتطلب مسح باركود الوحدة عند البيع من الكاشير.'
+        );
+    }
+
+    public function toggleFifoCashierAlert(FridgeProductConfig $config): RedirectResponse
+    {
+        $user = auth()->user();
+        if (! $user || ! $user->can('inventory.manage')) {
+            abort(403);
+        }
+        if (! $this->isCentralHub()) {
+            abort(403);
+        }
+        if (! $config->is_active) {
+            return back()->withErrors(['fridge' => 'لا يمكن تعديل تنبيه FIFO لمنتج مؤرشف. استعده أولاً.']);
+        }
+
+        $tenant = $user->tenant;
+        if (! $tenant?->fridge_fifo_cashier_alert_enabled) {
+            return back()->withErrors(['fridge' => 'فعّل أولاً «إشعار الكاشير بوجود منتج أقدم» من إعدادات النظام.']);
+        }
+
+        $config->update([
+            'fifo_cashier_alert_enabled' => ! $config->fifo_cashier_alert_enabled,
+        ]);
+
+        return back()->with(
+            'success',
+            $config->fifo_cashier_alert_enabled
+                ? 'سيتم تنبيه الكاشير عند مسح وحدة أحدث لهذا المنتج ووجود وحدات أقدم.'
+                : 'تم إيقاف تنبيه FIFO لهذا المنتج في الكاشير.'
+        );
+    }
+
+    public function updateShelfLife(Request $request, FridgeProductConfig $config): RedirectResponse
+    {
+        $user = auth()->user();
+        if (! $user || ! $user->can('inventory.manage')) {
+            abort(403);
+        }
+        if (! $this->isCentralHub()) {
+            abort(403);
+        }
+        if (! $config->is_active) {
+            return back()->withErrors(['fridge' => 'لا يمكن تعديل صلاحية منتج مؤرشف. استعده أولاً.']);
+        }
+
+        $tenant = $user->tenant;
+        if (! $tenant?->fridge_expiry_waste_enabled) {
+            return back()->withErrors(['fridge' => 'فعّل أولاً «هالك منتجات التلاجة المنتهية الصلاحية» من إعدادات النظام.']);
+        }
+
+        $data = $request->validate([
+            'shelf_life_days' => 'nullable|integer|min:1|max:90',
+        ]);
+
+        $days = array_key_exists('shelf_life_days', $data) && $data['shelf_life_days'] !== null
+            ? (int) $data['shelf_life_days']
+            : null;
+
+        $config->update(['shelf_life_days' => $days]);
+
+        return back()->with(
+            'success',
+            $days
+                ? "تم تعيين صلاحية «{$config->product?->name}» إلى {$days} يوم من تاريخ التكويد."
+                : 'تم إلغاء تحديد الصلاحية لهذا المنتج — بدون تتبع انتهاء.'
         );
     }
 

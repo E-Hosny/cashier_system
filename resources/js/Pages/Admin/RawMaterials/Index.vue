@@ -44,6 +44,8 @@
       :can-direct-assign="canDirectAssign"
       :hub-branches="hubBranches"
       :fridge-barcode-sale-enabled="fridgeBarcodeSaleEnabled"
+      :fridge-fifo-cashier-alert-enabled="fridgeFifoCashierAlertEnabled"
+      :fridge-expiry-waste-enabled="fridgeExpiryWasteEnabled"
       :view-scope="viewScopeSelect"
     />
 
@@ -779,6 +781,14 @@ export default {
       default: () => ({ configs: [], finishedProducts: [], stocks: [] }),
     },
     fridgeBarcodeSaleEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    fridgeFifoCashierAlertEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    fridgeExpiryWasteEnabled: {
       type: Boolean,
       default: false,
     },

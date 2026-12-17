@@ -39,6 +39,7 @@ class TenantSettingsController extends Controller
             'fridgeBarcodeSaleEnabled' => (bool) $tenant->fridge_barcode_sale_enabled,
             'fridgeFifoCashierAlertEnabled' => (bool) $tenant->fridge_fifo_cashier_alert_enabled,
             'fridgeWasteEnabled' => (bool) $tenant->fridge_waste_enabled,
+            'fridgeExpiryWasteEnabled' => (bool) $tenant->fridge_expiry_waste_enabled,
             'categories' => $categories,
             'branches' => Branch::query()
                 ->where('tenant_id', $tenant->id)
@@ -101,6 +102,7 @@ class TenantSettingsController extends Controller
             'enabled' => 'required|boolean',
             'fifo_cashier_alert' => 'sometimes|boolean',
             'fridge_waste' => 'sometimes|boolean',
+            'fridge_expiry_waste' => 'sometimes|boolean',
         ]);
 
         $tenant = $this->currentTenant();
@@ -112,6 +114,9 @@ class TenantSettingsController extends Controller
                 : false,
             'fridge_waste_enabled' => $enabled
                 ? (bool) ($data['fridge_waste'] ?? false)
+                : false,
+            'fridge_expiry_waste_enabled' => $enabled
+                ? (bool) ($data['fridge_expiry_waste'] ?? false)
                 : false,
         ]);
 

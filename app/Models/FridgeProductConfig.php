@@ -26,6 +26,8 @@ class FridgeProductConfig extends Model
         'is_active',
         'exclude_from_closing_count',
         'exclude_from_barcode_sale',
+        'fifo_cashier_alert_enabled',
+        'shelf_life_days',
     ];
 
     protected function casts(): array
@@ -34,6 +36,8 @@ class FridgeProductConfig extends Model
             'is_active' => 'boolean',
             'exclude_from_closing_count' => 'boolean',
             'exclude_from_barcode_sale' => 'boolean',
+            'fifo_cashier_alert_enabled' => 'boolean',
+            'shelf_life_days' => 'integer',
         ];
     }
 
