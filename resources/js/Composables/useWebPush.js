@@ -8,7 +8,8 @@ function urlBase64ToUint8Array(base64String) {
     for (let i = 0; i < raw.length; i += 1) {
         output[i] = raw.charCodeAt(i);
     }
-    return output;
+    // Chrome can fail if this is a view on a larger ArrayBuffer — return a fresh copy.
+    return new Uint8Array(output);
 }
 
 function withTimeout(promise, ms, label) {
@@ -27,6 +28,16 @@ function withTimeout(promise, ms, label) {
             }
         );
     });
+}
+
+function mapPushError(err) {
+    const message = String(err?.message || err || '');
+    if (/push service error|registration failed/i.test(message)) {
+        return new Error(
+            'تعذر التسجيل مع خادم إشعارات Google (FCM). تأكد أن الإنترنت شغال وخدمات Google محدّثة، ثم من كروم: معلومات الموقع → امسح البيانات/الإشعارات، وأعد فتح الصفحة وحاول مرة أخرى.'
+        );
+    }
+    return err instanceof Error ? err : new Error(message || 'تعذر تفعيل الإشعارات.');
 }
 
 export function browserSupportsWebPush() {
@@ -53,6 +64,20 @@ export function isStandaloneDisplay() {
         || window.navigator.standalone === true;
 }
 
+async function waitForController(timeoutMs = 4000) {
+    if (navigator.serviceWorker.controller) {
+        return;
+    }
+
+    await new Promise((resolve) => {
+        const timer = setTimeout(resolve, timeoutMs);
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+            clearTimeout(timer);
+            resolve();
+        }, { once: true });
+    });
+}
+
 export async function ensureServiceWorker() {
     const registration = await withTimeout(
         navigator.serviceWorker.register('/sw.js', { scope: '/' }),
@@ -60,11 +85,49 @@ export async function ensureServiceWorker() {
         'تسجيل Service Worker'
     );
 
+    if (registration.installing) {
+        await new Promise((resolve) => {
+            const worker = registration.installing;
+            if (!worker) {
+                resolve();
+                return;
+            }
+            worker.addEventListener('statechange', () => {
+                if (worker.state === 'installed' || worker.state === 'activated') {
+                    resolve();
+                }
+            });
+        });
+    }
+
     if (registration.waiting) {
         registration.waiting.postMessage({ type: 'SKIP_WAITING' });
     }
 
-    return withTimeout(navigator.serviceWorker.ready, 20000, 'تفعيل Service Worker');
+    const ready = await withTimeout(navigator.serviceWorker.ready, 20000, 'تفعيل Service Worker');
+    await waitForController();
+
+    return ready || registration;
+}
+
+async function createPushSubscription(registration, vapidPublicKey) {
+    return registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+    });
+}
+
+async function forceResubscribe(registration, vapidPublicKey) {
+    try {
+        const existing = await registration.pushManager.getSubscription();
+        if (existing) {
+            await existing.unsubscribe();
+        }
+    } catch (_) {
+        // ignore stale unsubscribe failures
+    }
+
+    return createPushSubscription(registration, vapidPublicKey);
 }
 
 /**
@@ -100,27 +163,53 @@ export async function subscribeDevice({ vapidPublicKey, deviceName = null, onPro
         10000,
         'قراءة الاشتراك الحالي'
     );
+
     if (!subscription) {
-        subscription = await withTimeout(
-            registration.pushManager.subscribe({
-                userVisibleOnly: true,
-                applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
-            }),
-            30000,
-            'اشتراك Push'
-        );
+        try {
+            subscription = await withTimeout(
+                createPushSubscription(registration, vapidPublicKey),
+                30000,
+                'اشتراك Push'
+            );
+        } catch (err) {
+            onProgress?.('إعادة محاولة الاشتراك...');
+            try {
+                subscription = await withTimeout(
+                    forceResubscribe(registration, vapidPublicKey),
+                    30000,
+                    'إعادة اشتراك Push'
+                );
+            } catch (retryErr) {
+                throw mapPushError(retryErr);
+            }
+        }
     }
 
     const payload = subscription.toJSON();
     if (!payload?.endpoint || !payload?.keys?.p256dh || !payload?.keys?.auth) {
+        // Broken local subscription — recreate once.
+        onProgress?.('تصحيح الاشتراك التالف...');
+        try {
+            subscription = await withTimeout(
+                forceResubscribe(registration, vapidPublicKey),
+                30000,
+                'إعادة اشتراك Push'
+            );
+        } catch (err) {
+            throw mapPushError(err);
+        }
+    }
+
+    const finalPayload = subscription.toJSON();
+    if (!finalPayload?.endpoint || !finalPayload?.keys?.p256dh || !finalPayload?.keys?.auth) {
         throw new Error('المتصفح لم يُرجع مفاتيح اشتراك صالحة.');
     }
 
     onProgress?.('حفظ الاشتراك على السيرفر...');
     await withTimeout(
         axios.post(route('push-subscriptions.store'), {
-            endpoint: payload.endpoint,
-            keys: payload.keys,
+            endpoint: finalPayload.endpoint,
+            keys: finalPayload.keys,
             contentEncoding: 'aes128gcm',
             device_name: deviceName || null,
         }),
