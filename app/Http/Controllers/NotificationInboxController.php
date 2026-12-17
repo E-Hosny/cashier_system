@@ -17,6 +17,9 @@ class NotificationInboxController extends Controller
         $user = Auth::user();
         abort_unless(WebPushGate::canReceiveInbox($user), 403);
 
+        // عند فتح الصفحة: تعليم الكل كمقروء تلقائياً
+        $user->unreadNotifications->markAsRead();
+
         $notifications = $user->notifications()
             ->latest()
             ->paginate(30)
@@ -59,6 +62,8 @@ class NotificationInboxController extends Controller
      *   image_urls: list<string>,
      *   read_at: string|null,
      *   created_at: string|null,
+     *   created_date: string|null,
+     *   created_time: string|null,
      *   is_unread: bool
      * }
      */
@@ -74,6 +79,8 @@ class NotificationInboxController extends Controller
             $imageUrls = [(string) $data['image_url']];
         }
 
+        $created = $n->created_at;
+
         return [
             'id' => (string) $n->id,
             'title' => (string) ($data['title'] ?? 'إشعار'),
@@ -81,7 +88,9 @@ class NotificationInboxController extends Controller
             'url' => isset($data['url']) ? (string) $data['url'] : null,
             'image_urls' => $imageUrls,
             'read_at' => optional($n->read_at)?->format('Y-m-d H:i'),
-            'created_at' => optional($n->created_at)?->format('Y-m-d H:i'),
+            'created_at' => optional($created)?->format('Y-m-d H:i'),
+            'created_date' => optional($created)?->locale('ar')->translatedFormat('l j F Y'),
+            'created_time' => optional($created)?->format('h:i A'),
             'is_unread' => $n->read_at === null,
         ];
     }
