@@ -33,6 +33,8 @@ use App\Http\Controllers\Admin\EmployeePositionController;
 use App\Http\Controllers\Admin\EmployeeAttendanceSettingsController;
 use App\Http\Controllers\Admin\BranchController;
 use App\Http\Controllers\Admin\TenantSettingsController;
+use App\Http\Controllers\Admin\WebPushTestController;
+use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\Admin\PromoGameController as AdminPromoGameController;
 use App\Http\Controllers\PromoGameController;
 use App\Http\Controllers\Admin\SpacesLabController;
@@ -253,6 +255,16 @@ Route::middleware([
         Route::put('/slides/order', [DisplayScreenController::class, 'updateOrder'])->name('slides.order');
         Route::put('/slides/{slide}', [DisplayScreenController::class, 'updateSlide'])->name('slides.update');
         Route::delete('/slides/{slide}', [DisplayScreenController::class, 'destroySlide'])->name('slides.destroy');
+    });
+
+    // اشتراك Web Push لأي مستخدم مسجّل (جهازه)
+    Route::post('/push-subscriptions', [PushSubscriptionController::class, 'store'])->name('push-subscriptions.store');
+    Route::delete('/push-subscriptions', [PushSubscriptionController::class, 'destroy'])->name('push-subscriptions.destroy');
+
+    // تجربة إشعارات الجوال (Web Push)
+    Route::middleware(['permission:notifications.webpush_test'])->prefix('admin/web-push')->name('admin.web-push.')->group(function () {
+        Route::get('/', [WebPushTestController::class, 'index'])->name('index');
+        Route::post('/send', [WebPushTestController::class, 'send'])->name('send');
     });
 
     // إعدادات البراند

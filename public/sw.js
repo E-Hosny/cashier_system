@@ -1,5 +1,5 @@
 /* Cashier System PWA Service Worker */
-const CACHE_VERSION = 'cashier-pwa-v2';
+const CACHE_VERSION = 'cashier-pwa-v3';
 const PRECACHE_URLS = [
   '/offline.html',
   '/manifest.webmanifest',
@@ -107,4 +107,67 @@ self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
   }
+});
+
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'نظام الكاشير',
+    body: 'لديك إشعار جديد',
+    icon: '/icons/icon-192x192.png',
+    badge: '/icons/icon-96x96.png',
+    data: { url: '/' },
+    dir: 'rtl',
+    lang: 'ar',
+  };
+
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    }
+  } catch (error) {
+    try {
+      payload.body = event.data ? event.data.text() : payload.body;
+    } catch (_) {
+      // keep defaults
+    }
+  }
+
+  const options = {
+    body: payload.body || '',
+    icon: payload.icon || '/icons/icon-192x192.png',
+    badge: payload.badge || '/icons/icon-96x96.png',
+    data: payload.data || { url: '/' },
+    dir: payload.dir || 'rtl',
+    lang: payload.lang || 'ar',
+    tag: payload.tag || 'cashier-webpush',
+    renotify: !!payload.renotify,
+    requireInteraction: !!payload.requireInteraction,
+    vibrate: payload.vibrate || [120, 60, 120],
+  };
+
+  event.waitUntil(self.registration.showNotification(payload.title || 'نظام الكاشير', options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          client.focus();
+          if ('navigate' in client) {
+            return client.navigate(targetUrl);
+          }
+          return undefined;
+        }
+      }
+      if (clients.openWindow) {
+        return clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
 });

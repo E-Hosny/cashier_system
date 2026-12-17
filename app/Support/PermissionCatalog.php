@@ -238,6 +238,19 @@ class PermissionCatalog
                     ['name' => 'tenant.settings', 'label' => 'إدارة إعدادات البراند', 'scope' => 'central'],
                 ],
             ],
+            [
+                'key' => 'notifications',
+                'label' => 'الإشعارات',
+                'feature' => null,
+                'permissions' => [
+                    [
+                        'name' => 'notifications.webpush_test',
+                        'label' => 'تجربة إشعارات الجوال (Web Push)',
+                        'scope' => 'central',
+                        'description' => 'تفعيل الاشتراك وإرسال إشعار تجريبي لجهاز محدد عبر Web Push',
+                    ],
+                ],
+            ],
         ];
     }
 
@@ -301,6 +314,7 @@ class PermissionCatalog
                 'closing_photos.shortages',
                 'inventory.fridge_monitor',
                 'inventory.fridge_waste',
+                'notifications.webpush_test',
             ],
             'cashier' => [
                 'products.view',

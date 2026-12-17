@@ -1,0 +1,103 @@
+<?php
+
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Models\User;
+use App\Notifications\WebPushTestNotification;
+use App\Support\SinglePushSubscriptionNotifiable;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Notification;
+use Inertia\Inertia;
+use Inertia\Response;
+use NotificationChannels\WebPush\PushSubscription;
+
+class WebPushTestController extends Controller
+{
+    public function index(): Response
+    {
+        abort_unless(Auth::user()?->can('notifications.webpush_test'), 403);
+
+        $tenantId = (int) Auth::user()->tenant_id;
+
+        $subscriptions = PushSubscription::query()
+            ->where('subscribable_type', (new User)->getMorphClass())
+            ->whereIn('subscribable_id', User::query()->where('tenant_id', $tenantId)->select('id'))
+            ->with(['subscribable:id,name,email'])
+            ->orderByDesc('updated_at')
+            ->get()
+            ->map(fn (PushSubscription $s) => [
+                'id' => $s->id,
+                'device_name' => $s->device_name ?: 'جهاز بدون اسم',
+                'user_agent' => $s->user_agent,
+                'endpoint_hint' => $this->endpointHint($s->endpoint),
+                'user_id' => (int) $s->subscribable_id,
+                'user_name' => $s->subscribable?->name ?? '—',
+                'user_email' => $s->subscribable?->email ?? '—',
+                'updated_at' => optional($s->updated_at)?->format('Y-m-d H:i'),
+                'is_mine' => (int) $s->subscribable_id === (int) Auth::id(),
+            ])
+            ->values();
+
+        return Inertia::render('Admin/WebPush/Test', [
+            'vapidPublicKey' => (string) config('webpush.vapid.public_key'),
+            'subscriptions' => $subscriptions,
+            'currentUserId' => (int) Auth::id(),
+        ]);
+    }
+
+    public function send(Request $request): RedirectResponse
+    {
+        abort_unless(Auth::user()?->can('notifications.webpush_test'), 403);
+
+        $data = $request->validate([
+            'subscription_id' => 'required|integer|exists:push_subscriptions,id',
+            'title' => 'required|string|max:120',
+            'body' => 'required|string|max:500',
+            'url' => 'nullable|string|max:500',
+        ]);
+
+        $tenantId = (int) Auth::user()->tenant_id;
+        $subscription = PushSubscription::query()->findOrFail((int) $data['subscription_id']);
+
+        if ($subscription->subscribable_type !== (new User)->getMorphClass()) {
+            return back()->withErrors(['subscription_id' => 'اشتراك غير صالح.']);
+        }
+
+        $owner = User::query()
+            ->whereKey((int) $subscription->subscribable_id)
+            ->where('tenant_id', $tenantId)
+            ->first();
+
+        if (! $owner) {
+            return back()->withErrors(['subscription_id' => 'هذا الجهاز لا يخص حسابك.']);
+        }
+
+        try {
+            Notification::send(
+                new SinglePushSubscriptionNotifiable($subscription),
+                new WebPushTestNotification(
+                    title: $data['title'],
+                    body: $data['body'],
+                    url: $data['url'] ?: url('/dashboard'),
+                )
+            );
+        } catch (\Throwable $e) {
+            report($e);
+
+            return back()->withErrors(['subscription_id' => 'تعذر إرسال الإشعار: '.$e->getMessage()]);
+        }
+
+        return back()->with('success', 'تم إرسال الإشعار للجهاز المحدد.');
+    }
+
+    private function endpointHint(string $endpoint): string
+    {
+        $host = parse_url($endpoint, PHP_URL_HOST) ?: 'push';
+        $tail = substr($endpoint, -12);
+
+        return $host.'…'.$tail;
+    }
+}

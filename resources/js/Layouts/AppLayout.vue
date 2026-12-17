@@ -145,6 +145,9 @@ const canManageTenantSettings = computed(() =>
 const canManageClosingSettings = computed(() =>
     hasPermission('closing_photos.settings') || isSuperAdmin.value
 );
+const canTestWebPush = computed(() =>
+    hasPermission('notifications.webpush_test') || isSuperAdmin.value
+);
 
 const navSections = computed(() => {
     const sections = [];
@@ -366,6 +369,14 @@ const navSections = computed(() => {
             href: route('admin.closing-photo-reports.settings'),
             active: route().current('admin.closing-photo-reports.settings'),
             icon: 'sliders',
+        });
+    }
+    if (canTestWebPush.value) {
+        admin.push({
+            label: 'تجربة Web Push',
+            href: route('admin.web-push.index'),
+            active: route().current('admin.web-push.*'),
+            icon: 'screen',
         });
     }
     if (isSuperAdmin.value) {
