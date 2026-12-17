@@ -113,6 +113,11 @@ class HandleInertiaRequests extends Middleware
             'branchContext' => $branchContext,
             'tenantBranding' => $tenantBranding,
             'tenantFeatures' => $tenantFeatures,
+            'webPush' => [
+                'vapidPublicKey' => ($tenantFeatures['web_push'] ?? false)
+                    ? (string) config('webpush.vapid.public_key')
+                    : '',
+            ],
         ]);
     }
 }

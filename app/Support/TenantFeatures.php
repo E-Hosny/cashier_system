@@ -41,6 +41,7 @@ class TenantFeatures
                 && (bool) ($tenant?->fridge_waste_enabled),
             // حملة مؤقتة — تُفعَّل فقط لتينانت عم حسني
             'promo_juice_run' => (bool) ($tenant?->promo_juice_run_enabled),
+            'web_push' => (bool) ($tenant?->web_push_enabled),
         ];
     }
 
@@ -61,6 +62,8 @@ class TenantFeatures
                     ->exists(),
             'promo_juice_run' => Schema::hasColumn('tenants', 'promo_juice_run_enabled')
                 && Tenant::query()->where('promo_juice_run_enabled', true)->exists(),
+            'web_push' => Schema::hasColumn('tenants', 'web_push_enabled')
+                && Tenant::query()->where('web_push_enabled', true)->exists(),
             default => true,
         };
     }

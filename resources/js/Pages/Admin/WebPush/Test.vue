@@ -3,6 +3,13 @@ import { computed, onMounted, ref } from 'vue';
 import { Head, router, useForm, usePage } from '@inertiajs/vue3';
 import axios from 'axios';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import {
+    browserSupportsWebPush,
+    ensureServiceWorker,
+    isIosDevice,
+    isStandaloneDisplay,
+    subscribeDevice,
+} from '@/Composables/useWebPush';
 
 const props = defineProps({
     vapidPublicKey: { type: String, default: '' },
@@ -20,6 +27,7 @@ const permission = ref(typeof Notification !== 'undefined' ? Notification.permis
 const deviceName = ref('');
 const isIos = ref(false);
 const isStandalone = ref(false);
+const canSubscribe = computed(() => browserSupportsWebPush());
 
 const form = useForm({
     subscription_id: props.subscriptions.find((s) => s.is_mine)?.id || props.subscriptions[0]?.id || null,
@@ -28,135 +36,22 @@ const form = useForm({
     url: '/dashboard',
 });
 
-const canSubscribe = computed(() =>
-    typeof window !== 'undefined'
-    && 'serviceWorker' in navigator
-    && 'PushManager' in window
-    && 'Notification' in window
-);
-
-function withTimeout(promise, ms, label) {
-    return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-            reject(new Error(`${label} استغرق وقتًا طويلًا. أعد تحميل الصفحة وحاول مرة أخرى.`));
-        }, ms);
-        promise.then(
-            (value) => {
-                clearTimeout(timer);
-                resolve(value);
-            },
-            (err) => {
-                clearTimeout(timer);
-                reject(err);
-            }
-        );
-    });
-}
-
-function urlBase64ToUint8Array(base64String) {
-    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-    const raw = window.atob(base64);
-    const output = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i += 1) {
-        output[i] = raw.charCodeAt(i);
-    }
-    return output;
-}
-
-function detectEnvironment() {
-    const ua = window.navigator.userAgent || '';
-    isIos.value = /iPad|iPhone|iPod/.test(ua)
-        || (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1);
-    isStandalone.value = window.matchMedia('(display-mode: standalone)').matches
-        || window.navigator.standalone === true;
-}
-
-async function ensureServiceWorker() {
-    progress.value = 'تسجيل Service Worker...';
-    const registration = await withTimeout(
-        navigator.serviceWorker.register('/sw.js', { scope: '/' }),
-        15000,
-        'تسجيل Service Worker'
-    );
-
-    if (registration.waiting) {
-        registration.waiting.postMessage({ type: 'SKIP_WAITING' });
-    }
-
-    progress.value = 'انتظار تفعيل Service Worker...';
-    const ready = await withTimeout(navigator.serviceWorker.ready, 20000, 'تفعيل Service Worker');
-    return ready || registration;
-}
-
 async function subscribeThisDevice() {
     status.value = '';
     statusError.value = '';
     progress.value = '';
-
-    if (!canSubscribe.value) {
-        statusError.value = 'هذا المتصفح لا يدعم Web Push.';
-        return;
-    }
-    if (isIos.value && !isStandalone.value) {
-        statusError.value = 'على آيفون: أضف الموقع للشاشة الرئيسية وافتحه من الأيقونة ثم فعّل الإشعارات.';
-        return;
-    }
-    if (!props.vapidPublicKey) {
-        statusError.value = 'مفتاح VAPID غير مضبوط على السيرفر.';
-        return;
-    }
-
     subscribing.value = true;
     try {
-        progress.value = 'طلب إذن الإشعارات...';
-        const permissionResult = await withTimeout(
-            Notification.requestPermission(),
-            30000,
-            'طلب إذن الإشعارات'
-        );
-        permission.value = permissionResult;
-        if (permissionResult !== 'granted') {
-            statusError.value = 'تم رفض إذن الإشعارات من المتصفح.';
-            return;
+        await subscribeDevice({
+            vapidPublicKey: props.vapidPublicKey,
+            deviceName: deviceName.value || null,
+            onProgress: (msg) => {
+                progress.value = msg;
+            },
+        });
+        if (typeof Notification !== 'undefined') {
+            permission.value = Notification.permission;
         }
-
-        const registration = await ensureServiceWorker();
-
-        progress.value = 'إنشاء اشتراك Push...';
-        let subscription = await withTimeout(
-            registration.pushManager.getSubscription(),
-            10000,
-            'قراءة الاشتراك الحالي'
-        );
-        if (!subscription) {
-            subscription = await withTimeout(
-                registration.pushManager.subscribe({
-                    userVisibleOnly: true,
-                    applicationServerKey: urlBase64ToUint8Array(props.vapidPublicKey),
-                }),
-                30000,
-                'اشتراك Push'
-            );
-        }
-
-        const payload = subscription.toJSON();
-        if (!payload?.endpoint || !payload?.keys?.p256dh || !payload?.keys?.auth) {
-            throw new Error('المتصفح لم يُرجع مفاتيح اشتراك صالحة.');
-        }
-
-        progress.value = 'حفظ الاشتراك على السيرفر...';
-        await withTimeout(
-            axios.post(route('push-subscriptions.store'), {
-                endpoint: payload.endpoint,
-                keys: payload.keys,
-                contentEncoding: 'aes128gcm',
-                device_name: deviceName.value || null,
-            }),
-            20000,
-            'حفظ الاشتراك'
-        );
-
         status.value = 'تم تفعيل الإشعارات على هذا الجهاز.';
         progress.value = '';
         router.reload({ preserveScroll: true });
@@ -170,6 +65,9 @@ async function subscribeThisDevice() {
             || err?.message
             || 'تعذر تفعيل الإشعارات على هذا الجهاز.';
         progress.value = '';
+        if (typeof Notification !== 'undefined') {
+            permission.value = Notification.permission;
+        }
     } finally {
         subscribing.value = false;
     }
@@ -180,6 +78,7 @@ async function unsubscribeThisDevice() {
     statusError.value = '';
     progress.value = '';
     try {
+        await ensureServiceWorker();
         const registration = await navigator.serviceWorker.ready;
         const subscription = await registration.pushManager.getSubscription();
         if (subscription) {
@@ -200,7 +99,8 @@ function sendTest() {
 }
 
 onMounted(() => {
-    detectEnvironment();
+    isIos.value = isIosDevice();
+    isStandalone.value = isStandaloneDisplay();
     if (typeof Notification !== 'undefined') {
         permission.value = Notification.permission;
     }

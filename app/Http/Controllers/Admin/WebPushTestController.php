@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Notifications\WebPushTestNotification;
 use App\Support\SinglePushSubscriptionNotifiable;
+use App\Support\WebPushGate;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -18,7 +19,7 @@ class WebPushTestController extends Controller
 {
     public function index(): Response
     {
-        abort_unless(Auth::user()?->can('notifications.webpush_test'), 403);
+        abort_unless(WebPushGate::canUseTestPage(Auth::user()), 403);
 
         $tenantId = (int) Auth::user()->tenant_id;
 
@@ -50,7 +51,7 @@ class WebPushTestController extends Controller
 
     public function send(Request $request): RedirectResponse
     {
-        abort_unless(Auth::user()?->can('notifications.webpush_test'), 403);
+        abort_unless(WebPushGate::canUseTestPage(Auth::user()), 403);
 
         $data = $request->validate([
             'subscription_id' => 'required|integer|exists:push_subscriptions,id',

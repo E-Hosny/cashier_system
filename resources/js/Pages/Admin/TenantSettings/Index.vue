@@ -20,6 +20,7 @@ const props = defineProps({
     fridgeFifoCashierAlertEnabled: { type: Boolean, default: false },
     fridgeWasteEnabled: { type: Boolean, default: false },
     fridgeExpiryWasteEnabled: { type: Boolean, default: false },
+    webPushEnabled: { type: Boolean, default: false },
     categories: { type: Array, default: () => [] },
     branches: { type: Array, default: () => [] },
 });
@@ -50,6 +51,10 @@ const salesReportRefundsForm = useForm({
     enabled: !!props.salesReportShowRefunds,
 });
 
+const webPushForm = useForm({
+    enabled: !!props.webPushEnabled,
+});
+
 const fridgeBarcodeSaleForm = useForm({
     enabled: !!props.fridgeBarcodeSaleEnabled,
     fifo_cashier_alert: !!props.fridgeFifoCashierAlertEnabled,
@@ -71,6 +76,13 @@ watch(() => props.salesReportShowRefunds, (value) => {
         return;
     }
     salesReportRefundsForm.enabled = !!value;
+});
+
+watch(() => props.webPushEnabled, (value) => {
+    if (webPushForm.processing) {
+        return;
+    }
+    webPushForm.enabled = !!value;
 });
 
 watch(() => props.fridgeBarcodeSaleEnabled, (value) => {
@@ -114,6 +126,12 @@ function submitSalaryWithdrawLimit() {
 
 function submitSalesReportShowRefunds() {
     salesReportRefundsForm.put(route('admin.tenant-settings.sales-report-show-refunds.update'), {
+        preserveScroll: true,
+    });
+}
+
+function submitWebPush() {
+    webPushForm.put(route('admin.tenant-settings.web-push.update'), {
         preserveScroll: true,
     });
 }
@@ -393,6 +411,37 @@ function saveBranchPrinters(branch) {
                             @click="submitFridgeBarcodeSale"
                         >
                             {{ fridgeBarcodeSaleForm.processing ? 'جاري الحفظ...' : 'حفظ إعداد الباركود' }}
+                        </button>
+                    </div>
+                </div>
+
+                <!-- إشعارات الجوال Web Push -->
+                <div class="bg-white shadow-xl sm:rounded-lg p-6 space-y-4">
+                    <div>
+                        <h3 class="text-lg font-bold text-gray-900">إشعارات الجوال (Web Push)</h3>
+                        <p class="text-sm text-gray-600 mt-1">
+                            عند التفعيل تظهر صلاحيات الإشعارات في صفحة الأدوار، ويُطلب من المستخدمين المصرّح لهم السماح بالإشعارات عند أول دخول.
+                            صفحة تجربة الإرسال تظهر فقط لمن لديه صلاحية التجربة مع تفعيل هذا الإعداد.
+                        </p>
+                    </div>
+
+                    <label class="flex items-center gap-3 text-sm text-gray-800">
+                        <input v-model="webPushForm.enabled" type="checkbox" class="rounded border-gray-300" />
+                        تفعيل إشعارات الجوال لهذا البراند
+                    </label>
+
+                    <div v-if="webPushForm.errors.enabled" class="text-sm text-red-600">
+                        {{ webPushForm.errors.enabled }}
+                    </div>
+
+                    <div class="flex justify-end">
+                        <button
+                            type="button"
+                            class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-medium disabled:opacity-50"
+                            :disabled="webPushForm.processing"
+                            @click="submitWebPush"
+                        >
+                            {{ webPushForm.processing ? 'جاري الحفظ...' : 'حفظ إعداد الإشعارات' }}
                         </button>
                     </div>
                 </div>

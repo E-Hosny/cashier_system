@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\WebPushGate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -12,6 +13,7 @@ class PushSubscriptionController extends Controller
     {
         $user = Auth::user();
         abort_unless($user, 401);
+        abort_unless(WebPushGate::canManageSubscriptions($user), 403);
 
         $data = $request->validate([
             'endpoint' => 'required|url|max:768',
@@ -47,6 +49,7 @@ class PushSubscriptionController extends Controller
     {
         $user = Auth::user();
         abort_unless($user, 401);
+        abort_unless(WebPushGate::canManageSubscriptions($user), 403);
 
         $data = $request->validate([
             'endpoint' => 'required|string|max:768',

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\Category;
 use App\Models\Tenant;
+use App\Services\PermissionSyncService;
 use App\Support\QzTrustInstaller;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -40,6 +41,7 @@ class TenantSettingsController extends Controller
             'fridgeFifoCashierAlertEnabled' => (bool) $tenant->fridge_fifo_cashier_alert_enabled,
             'fridgeWasteEnabled' => (bool) $tenant->fridge_waste_enabled,
             'fridgeExpiryWasteEnabled' => (bool) $tenant->fridge_expiry_waste_enabled,
+            'webPushEnabled' => (bool) $tenant->web_push_enabled,
             'categories' => $categories,
             'branches' => Branch::query()
                 ->where('tenant_id', $tenant->id)
@@ -92,6 +94,32 @@ class TenantSettingsController extends Controller
 
         return redirect()->route('admin.tenant-settings.index')
             ->with('success', 'تم حفظ إعداد عرض المرتجعات في تقرير المبيعات.');
+    }
+
+    public function updateWebPush(Request $request): RedirectResponse
+    {
+        abort_unless(Auth::user()?->can('tenant.settings'), 403);
+
+        $data = $request->validate([
+            'enabled' => 'required|boolean',
+        ]);
+
+        $tenant = $this->currentTenant();
+        $tenant->update([
+            'web_push_enabled' => (bool) $data['enabled'],
+        ]);
+
+        if ($tenant->web_push_enabled) {
+            app(PermissionSyncService::class)->sync();
+        }
+
+        return redirect()->route('admin.tenant-settings.index')
+            ->with(
+                'success',
+                $tenant->web_push_enabled
+                    ? 'تم تفعيل إشعارات الجوال للبراند. امنح الأدوار صلاحية الاستقبال من صفحة الصلاحيات.'
+                    : 'تم إيقاف إشعارات الجوال لهذا البراند.'
+            );
     }
 
     public function updateFridgeBarcodeSale(Request $request): RedirectResponse

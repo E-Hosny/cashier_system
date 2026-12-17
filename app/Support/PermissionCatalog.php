@@ -241,13 +241,19 @@ class PermissionCatalog
             [
                 'key' => 'notifications',
                 'label' => 'الإشعارات',
-                'feature' => null,
+                'feature' => 'web_push',
                 'permissions' => [
+                    [
+                        'name' => 'notifications.receive',
+                        'label' => 'استقبال إشعارات الجوال',
+                        'scope' => 'either',
+                        'description' => 'يُطلب من المستخدم السماح بالإشعارات عند أول دخول ويُسجَّل جهازه لاستقبالها',
+                    ],
                     [
                         'name' => 'notifications.webpush_test',
                         'label' => 'تجربة إشعارات الجوال (Web Push)',
                         'scope' => 'central',
-                        'description' => 'تفعيل الاشتراك وإرسال إشعار تجريبي لجهاز محدد عبر Web Push',
+                        'description' => 'فتح صفحة التجربة وإرسال إشعار تجريبي لجهاز محدد',
                     ],
                 ],
             ],
@@ -314,6 +320,7 @@ class PermissionCatalog
                 'closing_photos.shortages',
                 'inventory.fridge_monitor',
                 'inventory.fridge_waste',
+                'notifications.receive',
                 'notifications.webpush_test',
             ],
             'cashier' => [

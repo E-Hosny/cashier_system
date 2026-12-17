@@ -146,7 +146,9 @@ const canManageClosingSettings = computed(() =>
     hasPermission('closing_photos.settings') || isSuperAdmin.value
 );
 const canTestWebPush = computed(() =>
-    hasPermission('notifications.webpush_test') || isSuperAdmin.value
+    !!tenantFeatures.value.web_push && (
+        hasPermission('notifications.webpush_test') || isSuperAdmin.value
+    )
 );
 
 const navSections = computed(() => {

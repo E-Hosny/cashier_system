@@ -8,6 +8,7 @@ import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { ZiggyVue } from '../../vendor/tightenco/ziggy';
 import PwaInstallPrompt from './Components/PwaInstallPrompt.vue';
 import PwaRefreshButton from './Components/PwaRefreshButton.vue';
+import WebPushPermissionPrompt from './Components/WebPushPermissionPrompt.vue';
 import { initPwa } from './Composables/usePwaInstall';
 
 const appName = import.meta.env.VITE_APP_NAME || 'نظام الكاشير';
@@ -39,6 +40,7 @@ createInertiaApp({
                 h(App, props),
                 h(PwaInstallPrompt),
                 h(PwaRefreshButton),
+                h(WebPushPermissionPrompt),
             ]),
         })
             .use(plugin)
