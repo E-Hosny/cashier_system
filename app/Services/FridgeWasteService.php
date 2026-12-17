@@ -71,6 +71,26 @@ class FridgeWasteService
     }
 
     /**
+     * وحدات منتهية فقط (in_stock + تجاوزت الصلاحية).
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<\App\Models\FridgeUnitBarcode>  $query
+     * @return \Illuminate\Database\Eloquent\Builder<\App\Models\FridgeUnitBarcode>
+     */
+    public function constrainQueryToExpiredStock($query)
+    {
+        return $query->whereNotNull('coded_at')
+            ->whereRaw(
+                'EXISTS (
+                    SELECT 1 FROM fridge_product_configs fpc
+                    WHERE fpc.id = fridge_unit_barcodes.fridge_product_config_id
+                      AND fpc.shelf_life_days IS NOT NULL
+                      AND fpc.shelf_life_days > 0
+                      AND DATEDIFF(CURDATE(), DATE(fridge_unit_barcodes.coded_at)) >= fpc.shelf_life_days
+                )'
+            );
+    }
+
+    /**
      * وحدات منتهية الصلاحية في الفرع (للمودال الإجباري في الكاشير).
      *
      * @return array{

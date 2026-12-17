@@ -121,28 +121,42 @@ class FridgeController extends Controller
         $branchNames = Branch::query()->orderBy('name')->pluck('name', 'id');
         $tenant = auth()->user()?->tenant;
         $wasteService = app(FridgeWasteService::class);
-        // نفس مصدر مراقبة التلاجة: عدد وحدات الباركود in_stock (وليس BranchFridgeStock)
-        // مع تفعيل هالك المنتهي: المتبقي صافي بدون الوحدات المنتهية
-        $stockQuery = FridgeUnitBarcode::query()
+        $groupStockRows = function ($query): Collection {
+            return $query
+                ->selectRaw('product_id, COALESCE(size, "") as size, branch_id, COUNT(*) as qty')
+                ->groupBy('product_id', DB::raw('COALESCE(size, "")'), 'branch_id')
+                ->get()
+                ->groupBy(fn ($row) => ((int) $row->product_id).'|'.(string) $row->size)
+                ->map(fn (Collection $rows) => $rows->mapWithKeys(
+                    fn ($row) => [(int) $row->branch_id => (float) $row->qty]
+                ));
+        };
+
+        // نفس مصدر مراقبة التلاجة: وحدات in_stock
+        // مع تفعيل هالك المنتهي: stock = صافي، expired = المنتهي
+        $makeStockQuery = fn () => FridgeUnitBarcode::query()
             ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK);
-        if ($wasteService->usesNetNonExpiredStock($tenant)) {
-            $wasteService->constrainQueryToNonExpiredStock($stockQuery);
+        $useNetStock = $wasteService->usesNetNonExpiredStock($tenant);
+
+        if ($useNetStock) {
+            $netQuery = $makeStockQuery();
+            $wasteService->constrainQueryToNonExpiredStock($netQuery);
+            $stockByProductSize = $groupStockRows($netQuery);
+
+            $expiredQuery = $makeStockQuery();
+            $wasteService->constrainQueryToExpiredStock($expiredQuery);
+            $expiredByProductSize = $groupStockRows($expiredQuery);
+        } else {
+            $stockByProductSize = $groupStockRows($makeStockQuery());
+            $expiredByProductSize = collect();
         }
-        $stockByProductSize = $stockQuery
-            ->selectRaw('product_id, COALESCE(size, "") as size, branch_id, COUNT(*) as qty')
-            ->groupBy('product_id', DB::raw('COALESCE(size, "")'), 'branch_id')
-            ->get()
-            ->groupBy(fn ($row) => ((int) $row->product_id).'|'.(string) $row->size)
-            ->map(fn (Collection $rows) => $rows->mapWithKeys(
-                fn ($row) => [(int) $row->branch_id => (float) $row->qty]
-            ));
         $days = max(1, (int) $salesPeriod['days']);
 
-        $configs = $configs->map(function (array $cfg) use ($salesRows, $branchNames, $stockByProductSize, $days, $branchId) {
-            return self::attachSalesStats($cfg, $salesRows, $branchNames, $stockByProductSize, $days, $branchId);
+        $configs = $configs->map(function (array $cfg) use ($salesRows, $branchNames, $stockByProductSize, $expiredByProductSize, $days, $branchId) {
+            return self::attachSalesStats($cfg, $salesRows, $branchNames, $stockByProductSize, $expiredByProductSize, $days, $branchId);
         });
-        $archivedConfigs = $archivedConfigs->map(function (array $cfg) use ($salesRows, $branchNames, $stockByProductSize, $days, $branchId) {
-            return self::attachSalesStats($cfg, $salesRows, $branchNames, $stockByProductSize, $days, $branchId);
+        $archivedConfigs = $archivedConfigs->map(function (array $cfg) use ($salesRows, $branchNames, $stockByProductSize, $expiredByProductSize, $days, $branchId) {
+            return self::attachSalesStats($cfg, $salesRows, $branchNames, $stockByProductSize, $expiredByProductSize, $days, $branchId);
         });
 
         $categories = Category::forProducts()
@@ -400,6 +414,7 @@ class FridgeController extends Controller
      * @param  Collection<string, Collection<int, float>>  $salesRows
      * @param  Collection<int, string>  $branchNames
      * @param  Collection<string, Collection<int, float>>  $stockByProductSize
+     * @param  Collection<string, Collection<int, float>>  $expiredByProductSize
      * @return array<string, mixed>
      */
     private static function attachSalesStats(
@@ -407,21 +422,24 @@ class FridgeController extends Controller
         Collection $salesRows,
         Collection $branchNames,
         Collection $stockByProductSize,
+        Collection $expiredByProductSize,
         int $days,
         ?int $branchId
     ): array {
         $key = ((int) $cfg['product_id']).'|'.(string) ($cfg['size'] ?? '');
         $byBranch = $salesRows->get($key, collect());
         $stockByBranch = $stockByProductSize->get($key, collect());
+        $expiredByBranch = $expiredByProductSize->get($key, collect());
 
         $branchIds = $branchId
             ? collect([(int) $branchId])
             : $branchNames->keys()->map(fn ($id) => (int) $id)->values();
 
         $salesByBranch = $branchIds
-            ->map(function (int $bid) use ($byBranch, $stockByBranch, $branchNames, $days) {
+            ->map(function (int $bid) use ($byBranch, $stockByBranch, $expiredByBranch, $branchNames, $days) {
                 $total = (float) ($byBranch[$bid] ?? 0);
                 $stock = (float) ($stockByBranch[$bid] ?? 0);
+                $expired = (float) ($expiredByBranch[$bid] ?? 0);
 
                 return [
                     'branch_id' => $bid,
@@ -429,9 +447,12 @@ class FridgeController extends Controller
                     'total' => round($total, 2),
                     'avg_daily' => round($total / max(1, $days), 2),
                     'stock_qty' => round($stock, 2),
+                    'expired_qty' => round($expired, 2),
                 ];
             })
-            ->filter(fn (array $row) => $row['avg_daily'] > 0 || abs($row['stock_qty']) > 0.0001)
+            ->filter(fn (array $row) => $row['avg_daily'] > 0
+                || abs($row['stock_qty']) > 0.0001
+                || abs($row['expired_qty']) > 0.0001)
             ->sortBy('branch_name', SORT_NATURAL | SORT_FLAG_CASE)
             ->values()
             ->all();
@@ -439,18 +460,21 @@ class FridgeController extends Controller
         $total = round(collect($salesByBranch)->sum('total'), 2);
         $avg = round($total / max(1, $days), 2);
         $stockQty = round(collect($salesByBranch)->sum('stock_qty'), 2);
+        $expiredQty = round(collect($salesByBranch)->sum('expired_qty'), 2);
 
         if ($branchId) {
             $match = collect($salesByBranch)->firstWhere('branch_id', $branchId);
             $total = (float) ($match['total'] ?? 0);
             $avg = (float) ($match['avg_daily'] ?? 0);
             $stockQty = (float) ($match['stock_qty'] ?? ($stockByBranch[(int) $branchId] ?? 0));
+            $expiredQty = (float) ($match['expired_qty'] ?? ($expiredByBranch[(int) $branchId] ?? 0));
             $salesByBranch = $match ? [$match] : [[
                 'branch_id' => (int) $branchId,
                 'branch_name' => (string) ($branchNames[(int) $branchId] ?? ('فرع #'.$branchId)),
                 'total' => 0.0,
                 'avg_daily' => 0.0,
                 'stock_qty' => round($stockQty, 2),
+                'expired_qty' => round($expiredQty, 2),
             ]];
         }
 
@@ -458,6 +482,7 @@ class FridgeController extends Controller
         $cfg['sales_total'] = $total;
         $cfg['sales_avg_daily'] = $avg;
         $cfg['stock_qty'] = $stockQty;
+        $cfg['expired_qty'] = $expiredQty;
 
         return $cfg;
     }
