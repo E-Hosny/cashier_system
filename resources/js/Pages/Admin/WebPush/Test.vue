@@ -14,9 +14,12 @@ const page = usePage();
 const flashSuccess = computed(() => page.props.flash?.success || '');
 const status = ref('');
 const statusError = ref('');
+const progress = ref('');
 const subscribing = ref(false);
 const permission = ref(typeof Notification !== 'undefined' ? Notification.permission : 'unsupported');
 const deviceName = ref('');
+const isIos = ref(false);
+const isStandalone = ref(false);
 
 const form = useForm({
     subscription_id: props.subscriptions.find((s) => s.is_mine)?.id || props.subscriptions[0]?.id || null,
@@ -32,6 +35,24 @@ const canSubscribe = computed(() =>
     && 'Notification' in window
 );
 
+function withTimeout(promise, ms, label) {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            reject(new Error(`${label} استغرق وقتًا طويلًا. أعد تحميل الصفحة وحاول مرة أخرى.`));
+        }, ms);
+        promise.then(
+            (value) => {
+                clearTimeout(timer);
+                resolve(value);
+            },
+            (err) => {
+                clearTimeout(timer);
+                reject(err);
+            }
+        );
+    });
+}
+
 function urlBase64ToUint8Array(base64String) {
     const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
     const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
@@ -43,18 +64,42 @@ function urlBase64ToUint8Array(base64String) {
     return output;
 }
 
+function detectEnvironment() {
+    const ua = window.navigator.userAgent || '';
+    isIos.value = /iPad|iPhone|iPod/.test(ua)
+        || (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1);
+    isStandalone.value = window.matchMedia('(display-mode: standalone)').matches
+        || window.navigator.standalone === true;
+}
+
 async function ensureServiceWorker() {
-    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-    await navigator.serviceWorker.ready;
-    return reg;
+    progress.value = 'تسجيل Service Worker...';
+    const registration = await withTimeout(
+        navigator.serviceWorker.register('/sw.js', { scope: '/' }),
+        15000,
+        'تسجيل Service Worker'
+    );
+
+    if (registration.waiting) {
+        registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+    }
+
+    progress.value = 'انتظار تفعيل Service Worker...';
+    const ready = await withTimeout(navigator.serviceWorker.ready, 20000, 'تفعيل Service Worker');
+    return ready || registration;
 }
 
 async function subscribeThisDevice() {
     status.value = '';
     statusError.value = '';
+    progress.value = '';
 
     if (!canSubscribe.value) {
         statusError.value = 'هذا المتصفح لا يدعم Web Push.';
+        return;
+    }
+    if (isIos.value && !isStandalone.value) {
+        statusError.value = 'على آيفون: أضف الموقع للشاشة الرئيسية وافتحه من الأيقونة ثم فعّل الإشعارات.';
         return;
     }
     if (!props.vapidPublicKey) {
@@ -64,7 +109,12 @@ async function subscribeThisDevice() {
 
     subscribing.value = true;
     try {
-        const permissionResult = await Notification.requestPermission();
+        progress.value = 'طلب إذن الإشعارات...';
+        const permissionResult = await withTimeout(
+            Notification.requestPermission(),
+            30000,
+            'طلب إذن الإشعارات'
+        );
         permission.value = permissionResult;
         if (permissionResult !== 'granted') {
             statusError.value = 'تم رفض إذن الإشعارات من المتصفح.';
@@ -72,28 +122,54 @@ async function subscribeThisDevice() {
         }
 
         const registration = await ensureServiceWorker();
-        let subscription = await registration.pushManager.getSubscription();
+
+        progress.value = 'إنشاء اشتراك Push...';
+        let subscription = await withTimeout(
+            registration.pushManager.getSubscription(),
+            10000,
+            'قراءة الاشتراك الحالي'
+        );
         if (!subscription) {
-            subscription = await registration.pushManager.subscribe({
-                userVisibleOnly: true,
-                applicationServerKey: urlBase64ToUint8Array(props.vapidPublicKey),
-            });
+            subscription = await withTimeout(
+                registration.pushManager.subscribe({
+                    userVisibleOnly: true,
+                    applicationServerKey: urlBase64ToUint8Array(props.vapidPublicKey),
+                }),
+                30000,
+                'اشتراك Push'
+            );
         }
 
         const payload = subscription.toJSON();
-        await axios.post(route('push-subscriptions.store'), {
-            endpoint: payload.endpoint,
-            keys: payload.keys,
-            contentEncoding: 'aes128gcm',
-            device_name: deviceName.value || null,
-        });
+        if (!payload?.endpoint || !payload?.keys?.p256dh || !payload?.keys?.auth) {
+            throw new Error('المتصفح لم يُرجع مفاتيح اشتراك صالحة.');
+        }
+
+        progress.value = 'حفظ الاشتراك على السيرفر...';
+        await withTimeout(
+            axios.post(route('push-subscriptions.store'), {
+                endpoint: payload.endpoint,
+                keys: payload.keys,
+                contentEncoding: 'aes128gcm',
+                device_name: deviceName.value || null,
+            }),
+            20000,
+            'حفظ الاشتراك'
+        );
 
         status.value = 'تم تفعيل الإشعارات على هذا الجهاز.';
+        progress.value = '';
         router.reload({ preserveScroll: true });
     } catch (err) {
-        statusError.value = err?.response?.data?.message
+        const validation = err?.response?.data?.errors;
+        const firstValidation = validation
+            ? Object.values(validation).flat()[0]
+            : null;
+        statusError.value = firstValidation
+            || err?.response?.data?.message
             || err?.message
             || 'تعذر تفعيل الإشعارات على هذا الجهاز.';
+        progress.value = '';
     } finally {
         subscribing.value = false;
     }
@@ -102,6 +178,7 @@ async function subscribeThisDevice() {
 async function unsubscribeThisDevice() {
     status.value = '';
     statusError.value = '';
+    progress.value = '';
     try {
         const registration = await navigator.serviceWorker.ready;
         const subscription = await registration.pushManager.getSubscription();
@@ -123,6 +200,7 @@ function sendTest() {
 }
 
 onMounted(() => {
+    detectEnvironment();
     if (typeof Notification !== 'undefined') {
         permission.value = Notification.permission;
     }
@@ -143,12 +221,18 @@ onMounted(() => {
                     {{ flashSuccess }}
                 </div>
 
+                <div
+                    v-if="isIos && !isStandalone"
+                    class="rounded-xl border border-amber-200 bg-amber-50 text-amber-950 px-4 py-3 text-sm"
+                >
+                    على iPhone/iPad لازم تضيف الموقع للشاشة الرئيسية (مشاركة ← Add to Home Screen) وتفتحه من الأيقونة قبل تفعيل الإشعارات.
+                </div>
+
                 <div class="bg-white shadow-xl sm:rounded-2xl p-6 space-y-4">
                     <div>
                         <h3 class="text-lg font-bold text-gray-900">1) تفعيل هذا الجهاز</h3>
                         <p class="text-sm text-gray-600 mt-1">
                             اضغط السماح للإشعارات ثم فعّل الاشتراك. يعمل على Android Chrome بشكل ممتاز، وعلى iOS بعد إضافة الموقع للشاشة الرئيسية (PWA).
-                            محلياً يحتاج أصل آمن (localhost مقبول).
                         </p>
                     </div>
 
@@ -188,6 +272,7 @@ onMounted(() => {
                         </button>
                     </div>
 
+                    <p v-if="progress" class="text-sm font-medium text-slate-600">{{ progress }}</p>
                     <p v-if="status" class="text-sm font-bold text-emerald-700">{{ status }}</p>
                     <p v-if="statusError" class="text-sm font-bold text-rose-700">{{ statusError }}</p>
                 </div>

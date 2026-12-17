@@ -1,5 +1,5 @@
 /* Cashier System PWA Service Worker */
-const CACHE_VERSION = 'cashier-pwa-v3';
+const CACHE_VERSION = 'cashier-pwa-v4';
 const PRECACHE_URLS = [
   '/offline.html',
   '/manifest.webmanifest',
@@ -10,11 +10,22 @@ const PRECACHE_URLS = [
   '/icons/icon-maskable-512x512.png',
 ];
 
+async function precacheSafely(cache, urls) {
+  // cache.addAll fails the whole install if any URL 404s (e.g. Apache /icons/ alias).
+  await Promise.all(
+    urls.map((url) =>
+      cache.add(url).catch(() => {
+        // ignore missing assets so the worker can still activate
+      })
+    )
+  );
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_VERSION)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
+      .then((cache) => precacheSafely(cache, PRECACHE_URLS))
       .then(() => self.skipWaiting())
   );
 });
