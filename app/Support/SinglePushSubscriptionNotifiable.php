@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Notifications\Notifiable;
 use NotificationChannels\WebPush\PushSubscription;
 
@@ -15,10 +16,10 @@ class SinglePushSubscriptionNotifiable
     public function __construct(public PushSubscription $subscription) {}
 
     /**
-     * @return \Illuminate\Support\Collection<int, PushSubscription>
+     * @return EloquentCollection<int, PushSubscription>
      */
-    public function routeNotificationForWebPush(): \Illuminate\Support\Collection
+    public function routeNotificationForWebPush(): EloquentCollection
     {
-        return collect([$this->subscription]);
+        return new EloquentCollection([$this->subscription]);
     }
 }
