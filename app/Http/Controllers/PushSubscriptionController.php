@@ -14,7 +14,7 @@ class PushSubscriptionController extends Controller
         abort_unless($user, 401);
 
         $data = $request->validate([
-            'endpoint' => 'required|url|max:1024',
+            'endpoint' => 'required|url|max:768',
             'keys.p256dh' => 'required|string',
             'keys.auth' => 'required|string',
             'contentEncoding' => 'nullable|string|max:32',
@@ -49,7 +49,7 @@ class PushSubscriptionController extends Controller
         abort_unless($user, 401);
 
         $data = $request->validate([
-            'endpoint' => 'required|string|max:1024',
+            'endpoint' => 'required|string|max:768',
         ]);
 
         $user->deletePushSubscription($data['endpoint']);

@@ -16,7 +16,8 @@ return new class extends Migration
         Schema::connection(config('webpush.database_connection'))->create(config('webpush.table_name'), function (Blueprint $table) {
             $table->bigIncrements('id');
             $table->morphs('subscribable', 'push_subscriptions_subscribable_morph_idx');
-            $table->string('endpoint', 1024)->unique();
+            // 768 chars keeps MySQL utf8mb4 unique indexes under the 3072-byte limit.
+            $table->string('endpoint', 768)->unique();
             $table->string('public_key')->nullable();
             $table->string('auth_token')->nullable();
             $table->string('content_encoding')->nullable();
