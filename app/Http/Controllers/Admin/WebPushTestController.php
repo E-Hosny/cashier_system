@@ -5,12 +5,12 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Notifications\WebPushTestNotification;
-use App\Support\SinglePushSubscriptionNotifiable;
 use App\Support\WebPushGate;
+use App\Support\WebPushSender;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -119,24 +119,46 @@ class WebPushTestController extends Controller
                 imageUrls: $imageUrls,
             ));
 
-            // Push only to the selected device
-            Notification::send(
-                new SinglePushSubscriptionNotifiable($subscription),
-                new WebPushTestNotification(
-                    title: $title,
-                    body: $body,
-                    url: $url,
-                    delivery: WebPushTestNotification::DELIVERY_PUSH,
-                    imageUrls: $imageUrls,
-                )
+            $pushNotification = new WebPushTestNotification(
+                title: $title,
+                body: $body,
+                url: $url,
+                delivery: WebPushTestNotification::DELIVERY_PUSH,
+                imageUrls: $imageUrls,
             );
+
+            $report = WebPushSender::sendToSubscription(
+                $subscription,
+                $pushNotification->toWebPush($owner, $pushNotification),
+            );
+
+            Log::info('webpush.send', [
+                'subscription_id' => $subscription->id,
+                'user_id' => $owner->id,
+                'success' => $report['success'],
+                'status' => $report['status'],
+                'reason' => $report['reason'],
+                'expired' => $report['expired'],
+            ]);
         } catch (\Throwable $e) {
             report($e);
 
             return back()->withErrors(['subscription_id' => 'تعذر إرسال الإشعار: '.$e->getMessage()]);
         }
 
-        return back()->with('success', 'تم إرسال الإشعار وحفظه في صندوق الوارد.');
+        if (! ($report['success'] ?? false)) {
+            $status = $report['status'] ?? 'n/a';
+            $reason = $report['reason'] ?? 'unknown';
+
+            return back()->withErrors([
+                'subscription_id' => "فشل توصيل FCM (status={$status}): {$reason}. اطلب من المستخدم إعادة تفعيل الإشعارات من إعدادات الجهاز.",
+            ]);
+        }
+
+        return back()->with(
+            'success',
+            'تم الحفظ في الصندوق، وFCM قبل الإشعار ('.$report['status'].'). لو الموبايل ما أظهره: افتح Chrome على الموقع وأعد تفعيل الإشعارات (اشتراك جديد).'
+        );
     }
 
     private function endpointHint(string $endpoint): string

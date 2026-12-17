@@ -1,14 +1,26 @@
 /* Cashier System PWA Service Worker */
-const CACHE_VERSION = 'cashier-pwa-v4';
+const CACHE_VERSION = 'cashier-pwa-v5';
 const PRECACHE_URLS = [
   '/offline.html',
   '/manifest.webmanifest',
   '/apple-touch-icon.png',
   '/icons/icon-192x192.png',
+  '/icons/icon-96x96.png',
   '/icons/icon-512x512.png',
   '/icons/icon-maskable-192x192.png',
   '/icons/icon-maskable-512x512.png',
 ];
+
+function absUrl(path) {
+  if (!path) {
+    return undefined;
+  }
+  try {
+    return new URL(path, self.location.origin).href;
+  } catch (_) {
+    return path;
+  }
+}
 
 async function precacheSafely(cache, urls) {
   // cache.addAll fails the whole install if any URL 404s (e.g. Apache /icons/ alias).
@@ -124,8 +136,8 @@ self.addEventListener('push', (event) => {
   let payload = {
     title: 'نظام الكاشير',
     body: 'لديك إشعار جديد',
-    icon: '/icons/icon-192x192.png',
-    badge: '/icons/icon-96x96.png',
+    icon: absUrl('/icons/icon-192x192.png'),
+    badge: absUrl('/icons/icon-96x96.png'),
     data: { url: '/' },
     dir: 'rtl',
     lang: 'ar',
@@ -144,20 +156,35 @@ self.addEventListener('push', (event) => {
     }
   }
 
+  const title = payload.title || 'نظام الكاشير';
   const options = {
     body: payload.body || '',
-    icon: payload.icon || '/icons/icon-192x192.png',
-    badge: payload.badge || '/icons/icon-96x96.png',
+    icon: absUrl(payload.icon) || absUrl('/icons/icon-192x192.png'),
+    badge: absUrl(payload.badge) || absUrl('/icons/icon-96x96.png'),
     data: payload.data || { url: '/' },
     dir: payload.dir || 'rtl',
     lang: payload.lang || 'ar',
-    tag: payload.tag || 'cashier-webpush',
-    renotify: !!payload.renotify,
+    tag: payload.tag || `cashier-webpush-${Date.now()}`,
+    renotify: payload.renotify !== false,
     requireInteraction: !!payload.requireInteraction,
-    vibrate: payload.vibrate || [120, 60, 120],
+    vibrate: payload.vibrate || [160, 80, 160],
   };
 
-  event.waitUntil(self.registration.showNotification(payload.title || 'نظام الكاشير', options));
+  if (payload.image) {
+    options.image = absUrl(payload.image);
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(title, options).catch(() =>
+      // Last resort: bare notification so Chrome still surfaces something.
+      self.registration.showNotification(title, {
+        body: options.body,
+        data: options.data,
+        tag: options.tag,
+        renotify: true,
+      })
+    )
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {

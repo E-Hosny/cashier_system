@@ -57,22 +57,27 @@ class WebPushTestNotification extends Notification
 
     public function toWebPush(object $notifiable, self $notification): WebPushMessage
     {
-        $url = $this->url ?: url('/dashboard');
+        $url = $this->resolveUrl($this->url ?: '/dashboard');
 
         // Unique tag + renotify so Android/Chrome alerts again instead of
         // silently replacing the previous notification with the same tag.
+        // urgency=high helps Android deliver while Chrome is backgrounded.
         $message = (new WebPushMessage)
             ->title($this->title)
             ->body($this->body)
-            ->icon('/icons/icon-192x192.png')
-            ->badge('/icons/icon-96x96.png')
+            ->icon(url('/icons/icon-192x192.png'))
+            ->badge(url('/icons/icon-96x96.png'))
             ->dir('rtl')
             ->lang('ar')
             ->tag('cashier-webpush-'.uniqid('', true))
             ->renotify(true)
             ->requireInteraction(true)
+            ->vibrate([160, 80, 160])
             ->data(['url' => $url])
-            ->options(['TTL' => 3600]);
+            ->options([
+                'TTL' => 86400,
+                'urgency' => 'high',
+            ]);
 
         $firstImage = $this->imageUrls[0] ?? null;
         if (is_string($firstImage) && $firstImage !== '') {
@@ -80,5 +85,14 @@ class WebPushTestNotification extends Notification
         }
 
         return $message;
+    }
+
+    private function resolveUrl(string $url): string
+    {
+        if (str_starts_with($url, 'http://') || str_starts_with($url, 'https://')) {
+            return $url;
+        }
+
+        return url($url);
     }
 }

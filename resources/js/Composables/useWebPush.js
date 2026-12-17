@@ -157,46 +157,26 @@ export async function subscribeDevice({ vapidPublicKey, deviceName = null, onPro
     onProgress?.('تسجيل Service Worker...');
     const registration = await ensureServiceWorker();
 
-    onProgress?.('إنشاء اشتراك Push...');
-    let subscription = await withTimeout(
-        registration.pushManager.getSubscription(),
-        10000,
-        'قراءة الاشتراك الحالي'
-    );
-
-    if (!subscription) {
-        try {
-            subscription = await withTimeout(
-                createPushSubscription(registration, vapidPublicKey),
-                30000,
-                'اشتراك Push'
-            );
-        } catch (err) {
-            onProgress?.('إعادة محاولة الاشتراك...');
-            try {
-                subscription = await withTimeout(
-                    forceResubscribe(registration, vapidPublicKey),
-                    30000,
-                    'إعادة اشتراك Push'
-                );
-            } catch (retryErr) {
-                throw mapPushError(retryErr);
-            }
-        }
-    }
-
-    const payload = subscription.toJSON();
-    if (!payload?.endpoint || !payload?.keys?.p256dh || !payload?.keys?.auth) {
-        // Broken local subscription — recreate once.
-        onProgress?.('تصحيح الاشتراك التالف...');
+    // Always recreate on explicit enable — stale FCM endpoints can still
+    // return HTTP 201 from Google while the phone never shows anything.
+    onProgress?.('تحديث اشتراك Push...');
+    let subscription;
+    try {
+        subscription = await withTimeout(
+            forceResubscribe(registration, vapidPublicKey),
+            30000,
+            'اشتراك Push'
+        );
+    } catch (err) {
+        onProgress?.('إعادة محاولة الاشتراك...');
         try {
             subscription = await withTimeout(
                 forceResubscribe(registration, vapidPublicKey),
                 30000,
                 'إعادة اشتراك Push'
             );
-        } catch (err) {
-            throw mapPushError(err);
+        } catch (retryErr) {
+            throw mapPushError(retryErr);
         }
     }
 
