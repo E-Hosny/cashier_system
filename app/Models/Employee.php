@@ -879,11 +879,30 @@ class Employee extends Model
      */
     public static function businessDayAnchorFromNow(): string
     {
-        $now = Carbon::now();
+        return self::businessDayAnchorFromDateTime(Carbon::now());
+    }
 
-        return $now->hour < 7
-            ? $now->copy()->subDay()->toDateString()
-            : $now->toDateString();
+    /**
+     * تاريخ ربط يوم العمل للحظة معيّنة (قبل 7 ص = يوم العمل السابق).
+     */
+    public static function businessDayAnchorFromDateTime(Carbon $dateTime): string
+    {
+        $local = $dateTime->copy()->timezone(config('app.timezone'));
+
+        return $local->hour < 7
+            ? $local->copy()->subDay()->toDateString()
+            : $local->toDateString();
+    }
+
+    /**
+     * فرق أيام العمل بين لحظتين (أو من لحظة إلى الآن) حسب حدود 7 ص → 7 ص.
+     */
+    public static function businessDayAgeInDays(Carbon $from, ?Carbon $to = null): int
+    {
+        $fromAnchor = self::businessDayAnchorFromDateTime($from);
+        $toAnchor = self::businessDayAnchorFromDateTime($to ?? Carbon::now());
+
+        return (int) Carbon::parse($fromAnchor)->diffInDays(Carbon::parse($toAnchor));
     }
 
     /**

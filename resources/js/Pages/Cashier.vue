@@ -473,7 +473,7 @@
                 <div class="mt-1 flex flex-wrap gap-2 text-xs">
                   <span class="font-mono bg-gray-50 border rounded px-2 py-0.5">{{ group.coded_at }}</span>
                   <span class="rounded px-2 py-0.5 font-bold bg-rose-100 text-rose-900">
-                    {{ group.age_label }} · صلاحية {{ group.shelf_life_days }} يوم
+                    {{ group.age_label }} · صلاحية {{ group.shelf_life_days }} يوم عمل
                   </span>
                 </div>
               </div>

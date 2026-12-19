@@ -827,7 +827,7 @@ function formatSalesQty(n) {
                                 title="تعديل صلاحية المنتج"
                                 @click="openShelfLifeModal(cfg)"
                             >
-                                {{ cfg.shelf_life_days ? `صلاحية ${cfg.shelf_life_days} يوم` : 'بدون صلاحية' }}
+                                {{ cfg.shelf_life_days ? `صلاحية ${cfg.shelf_life_days} يوم عمل` : 'بدون صلاحية' }}
                             </button>
                         </div>
                         <div v-else class="mt-2 flex flex-wrap gap-1.5">
@@ -851,7 +851,7 @@ function formatSalesQty(n) {
                                 class="fridge-flag"
                                 :class="cfg.shelf_life_days ? 'fridge-flag--rose' : 'fridge-flag--muted'"
                             >
-                                {{ cfg.shelf_life_days ? `صلاحية ${cfg.shelf_life_days} يوم` : 'بدون صلاحية' }}
+                                {{ cfg.shelf_life_days ? `صلاحية ${cfg.shelf_life_days} يوم عمل` : 'بدون صلاحية' }}
                             </span>
                         </div>
                     </div>
@@ -1002,7 +1002,7 @@ function formatSalesQty(n) {
                                     title="تعديل صلاحية المنتج"
                                     @click="openShelfLifeModal(cfg)"
                                 >
-                                    {{ cfg.shelf_life_days ? `صلاحية ${cfg.shelf_life_days} يوم` : 'بدون صلاحية' }}
+                                    {{ cfg.shelf_life_days ? `صلاحية ${cfg.shelf_life_days} يوم عمل` : 'بدون صلاحية' }}
                                 </button>
                             </div>
                             <div v-else class="mt-1.5 flex flex-wrap gap-1.5">
@@ -1026,7 +1026,7 @@ function formatSalesQty(n) {
                                     class="fridge-flag"
                                     :class="cfg.shelf_life_days ? 'fridge-flag--rose' : 'fridge-flag--muted'"
                                 >
-                                    {{ cfg.shelf_life_days ? `صلاحية ${cfg.shelf_life_days} يوم` : 'بدون صلاحية' }}
+                                    {{ cfg.shelf_life_days ? `صلاحية ${cfg.shelf_life_days} يوم عمل` : 'بدون صلاحية' }}
                                 </span>
                             </div>
                         </td>
@@ -1221,7 +1221,7 @@ function formatSalesQty(n) {
                 </label>
 
                 <div v-if="shelfLifeModal.enabled">
-                    <label class="block text-sm font-bold text-gray-800 mb-1">عدد الأيام من تاريخ التكويد</label>
+                    <label class="block text-sm font-bold text-gray-800 mb-1">عدد أيام العمل من التكويد</label>
                     <input
                         v-model="shelfLifeModal.days"
                         type="number"
@@ -1230,7 +1230,9 @@ function formatSalesQty(n) {
                         class="w-full rounded-xl border-rose-300 text-center text-lg font-black"
                         @keydown.enter.prevent="saveShelfLifeFromModal"
                     />
-                    <p class="text-xs text-gray-500 mt-1">مثال: 2 يوم → بعد يومين من التكويد تُعتبر الوحدة منتهية.</p>
+                    <p class="text-xs text-gray-500 mt-1">
+                        يوم العمل من 7 صباحًا إلى 7 صباحًا. مثال: صلاحية 2 = يوم التكويد كامل + يوم العمل التالي كامل، وتنتهي عند الساعة 7 صباحًا بعدهما.
+                    </p>
                 </div>
 
                 <div class="flex gap-2 justify-end pt-1">

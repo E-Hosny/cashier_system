@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\BranchFridgeStock;
+use App\Models\Employee;
 use App\Models\FridgeProductConfig;
 use App\Models\FridgeUnitBarcode;
 use App\Models\Tenant;
@@ -16,7 +17,8 @@ class FridgeWasteService
 {
     /**
      * هل الوحدة منتهية الصلاحية حسب مدة صلاحية إعداد المنتج؟
-     * العمر بالأيام الكاملة من تاريخ التكويد؛ تنتهي عند age >= shelf_life_days.
+     * العمر بأيام العمل (7 ص → 7 ص): صلاحية 2 = يوم التكويد كامل + يوم العمل التالي كامل،
+     * وتنتهي مع بداية ثالث يوم عمل (الساعة 7 ص).
      */
     public function isUnitExpired(FridgeUnitBarcode $unit, ?int $shelfLifeDays): bool
     {
@@ -24,9 +26,7 @@ class FridgeWasteService
             return false;
         }
 
-        $ageDays = $unit->coded_at->copy()->startOfDay()->diffInDays(Carbon::today());
-
-        return $ageDays >= $shelfLifeDays;
+        return $this->ageDaysForUnit($unit) >= $shelfLifeDays;
     }
 
     public function ageDaysForUnit(FridgeUnitBarcode $unit): ?int
@@ -35,7 +35,26 @@ class FridgeWasteService
             return null;
         }
 
-        return $unit->coded_at->copy()->startOfDay()->diffInDays(Carbon::today());
+        return Employee::businessDayAgeInDays($unit->coded_at);
+    }
+
+    /**
+     * شرط SQL لعمر يوم العمل: DATEDIFF(يوم_العمل_الحالي, يوم_عمل_التكويد).
+     * يفترض أن timestamps في قاعدة البيانات بنفس المنطقة الزمنية للتطبيق (Africa/Cairo).
+     */
+    private function businessDayAgeSql(string $codedAtColumn = 'fridge_unit_barcodes.coded_at'): string
+    {
+        $nowAnchor = Employee::businessDayAnchorFromNow();
+
+        // قبل 7 ص = يوم العمل السابق؛ غير ذلك = تاريخ التقويم ليوم التكويد.
+        $codedAnchor = "DATE(IF(TIME({$codedAtColumn}) < '07:00:00', DATE_SUB({$codedAtColumn}, INTERVAL 1 DAY), {$codedAtColumn}))";
+
+        return 'DATEDIFF('.$this->quoteSqlDate($nowAnchor).', '.$codedAnchor.')';
+    }
+
+    private function quoteSqlDate(string $date): string
+    {
+        return "'".str_replace("'", "''", $date)."'";
     }
 
     /**
@@ -49,23 +68,25 @@ class FridgeWasteService
 
     /**
      * استبعاد وحدات منتهية الصلاحية من استعلام المخزون (متبقي صافي).
-     * يطابق منطق isUnitExpired: عمر الأيام الكاملة >= shelf_life_days.
+     * يطابق منطق isUnitExpired: عمر أيام العمل >= shelf_life_days.
      *
      * @param  \Illuminate\Database\Eloquent\Builder<\App\Models\FridgeUnitBarcode>  $query
      * @return \Illuminate\Database\Eloquent\Builder<\App\Models\FridgeUnitBarcode>
      */
     public function constrainQueryToNonExpiredStock($query)
     {
-        return $query->where(function ($q) {
+        $ageSql = $this->businessDayAgeSql();
+
+        return $query->where(function ($q) use ($ageSql) {
             $q->whereNull('coded_at')
                 ->orWhereRaw(
-                    'NOT EXISTS (
+                    "NOT EXISTS (
                         SELECT 1 FROM fridge_product_configs fpc
                         WHERE fpc.id = fridge_unit_barcodes.fridge_product_config_id
                           AND fpc.shelf_life_days IS NOT NULL
                           AND fpc.shelf_life_days > 0
-                          AND DATEDIFF(CURDATE(), DATE(fridge_unit_barcodes.coded_at)) >= fpc.shelf_life_days
-                    )'
+                          AND {$ageSql} >= fpc.shelf_life_days
+                    )"
                 );
         });
     }
@@ -78,15 +99,17 @@ class FridgeWasteService
      */
     public function constrainQueryToExpiredStock($query)
     {
+        $ageSql = $this->businessDayAgeSql();
+
         return $query->whereNotNull('coded_at')
             ->whereRaw(
-                'EXISTS (
+                "EXISTS (
                     SELECT 1 FROM fridge_product_configs fpc
                     WHERE fpc.id = fridge_unit_barcodes.fridge_product_config_id
                       AND fpc.shelf_life_days IS NOT NULL
                       AND fpc.shelf_life_days > 0
-                      AND DATEDIFF(CURDATE(), DATE(fridge_unit_barcodes.coded_at)) >= fpc.shelf_life_days
-                )'
+                      AND {$ageSql} >= fpc.shelf_life_days
+                )"
             );
     }
 
@@ -334,7 +357,7 @@ class FridgeWasteService
                 /** @var FridgeUnitBarcode $first */
                 $first = $units->first();
                 $codedAt = optional($first->coded_at)->toDateString();
-                $ageDays = $codedAt ? Carbon::parse($codedAt)->startOfDay()->diffInDays(Carbon::today()) : null;
+                $ageDays = $this->ageDaysForUnit($first);
 
                 return [
                     'key' => $first->product_id.'|'.($first->size ?? '').'|'.$codedAt,
@@ -496,15 +519,15 @@ class FridgeWasteService
             return '—';
         }
         if ($ageDays === 0) {
-            return 'اليوم';
+            return 'يوم العمل الحالي';
         }
         if ($ageDays === 1) {
-            return 'أمس';
+            return 'يوم العمل السابق';
         }
         if ($ageDays === 2) {
-            return 'قبل أمس';
+            return 'قبل يومَي عمل';
         }
 
-        return 'منذ '.$ageDays.' أيام';
+        return 'منذ '.$ageDays.' أيام عمل';
     }
 }
