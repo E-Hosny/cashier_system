@@ -98,6 +98,10 @@ class FridgeController extends Controller
                 'sales_by_branch' => [],
                 'sales_total' => 0.0,
                 'sales_avg_daily' => 0.0,
+                'waste_total' => 0.0,
+                'waste_avg_daily' => 0.0,
+                'coded_total' => 0.0,
+                'coded_avg_daily' => 0.0,
             ];
         };
 
@@ -109,11 +113,24 @@ class FridgeController extends Controller
         $configs = $allConfigs->where('is_active', true)->values()->map($mapConfig);
         $archivedConfigs = $allConfigs->where('is_active', false)->values()->map($mapConfig);
 
+        $periodPairs = $configs->map(fn (array $c) => [
+            'product_id' => (int) $c['product_id'],
+            'size' => (string) ($c['size'] ?? ''),
+        ])->all();
         $salesRows = self::salesTotalsForPeriod(
-            $configs->map(fn (array $c) => [
-                'product_id' => (int) $c['product_id'],
-                'size' => (string) ($c['size'] ?? ''),
-            ])->all(),
+            $periodPairs,
+            $salesPeriod['start'],
+            $salesPeriod['end'],
+            $branchId
+        );
+        $wasteRows = self::wasteTotalsForPeriod(
+            $periodPairs,
+            $salesPeriod['start'],
+            $salesPeriod['end'],
+            $branchId
+        );
+        $codedRows = self::codedTotalsForPeriod(
+            $periodPairs,
             $salesPeriod['start'],
             $salesPeriod['end'],
             $branchId
@@ -152,11 +169,11 @@ class FridgeController extends Controller
         }
         $days = max(1, (int) $salesPeriod['days']);
 
-        $configs = $configs->map(function (array $cfg) use ($salesRows, $branchNames, $stockByProductSize, $expiredByProductSize, $days, $branchId) {
-            return self::attachSalesStats($cfg, $salesRows, $branchNames, $stockByProductSize, $expiredByProductSize, $days, $branchId);
+        $configs = $configs->map(function (array $cfg) use ($salesRows, $wasteRows, $codedRows, $branchNames, $stockByProductSize, $expiredByProductSize, $days, $branchId) {
+            return self::attachSalesStats($cfg, $salesRows, $wasteRows, $codedRows, $branchNames, $stockByProductSize, $expiredByProductSize, $days, $branchId);
         });
-        $archivedConfigs = $archivedConfigs->map(function (array $cfg) use ($salesRows, $branchNames, $stockByProductSize, $expiredByProductSize, $days, $branchId) {
-            return self::attachSalesStats($cfg, $salesRows, $branchNames, $stockByProductSize, $expiredByProductSize, $days, $branchId);
+        $archivedConfigs = $archivedConfigs->map(function (array $cfg) use ($salesRows, $wasteRows, $codedRows, $branchNames, $stockByProductSize, $expiredByProductSize, $days, $branchId) {
+            return self::attachSalesStats($cfg, $salesRows, $wasteRows, $codedRows, $branchNames, $stockByProductSize, $expiredByProductSize, $days, $branchId);
         });
 
         $categories = Category::forProducts()
@@ -410,8 +427,98 @@ class FridgeController extends Controller
     }
 
     /**
+     * @param  list<array{product_id: int, size: string}>  $pairs
+     * @return Collection<string, Collection<int, float>> keyed by "product_id|size" then branch_id => qty
+     */
+    private static function wasteTotalsForPeriod(array $pairs, Carbon $start, Carbon $end, ?int $branchId): Collection
+    {
+        return self::unitTotalsForPeriod(
+            $pairs,
+            $start,
+            $end,
+            $branchId,
+            'wasted_at',
+            FridgeUnitBarcode::STATUS_WASTED
+        );
+    }
+
+    /**
+     * متوسط/إجمالي وحدات التكويد (الإرسال) في الفترة حسب coded_at.
+     *
+     * @param  list<array{product_id: int, size: string}>  $pairs
+     * @return Collection<string, Collection<int, float>> keyed by "product_id|size" then branch_id => qty
+     */
+    private static function codedTotalsForPeriod(array $pairs, Carbon $start, Carbon $end, ?int $branchId): Collection
+    {
+        return self::unitTotalsForPeriod(
+            $pairs,
+            $start,
+            $end,
+            $branchId,
+            'coded_at',
+            null
+        );
+    }
+
+    /**
+     * @param  list<array{product_id: int, size: string}>  $pairs
+     * @param  string|null  $status  null = كل الحالات عدا void
+     * @return Collection<string, Collection<int, float>>
+     */
+    private static function unitTotalsForPeriod(
+        array $pairs,
+        Carbon $start,
+        Carbon $end,
+        ?int $branchId,
+        string $dateColumn,
+        ?string $status
+    ): Collection {
+        $pairs = collect($pairs)
+            ->unique(fn (array $p) => $p['product_id'].'|'.$p['size'])
+            ->values();
+
+        if ($pairs->isEmpty()) {
+            return collect();
+        }
+
+        $productIds = $pairs->pluck('product_id')->unique()->values()->all();
+
+        $rows = FridgeUnitBarcode::query()
+            ->whereIn('product_id', $productIds)
+            ->whereNotNull($dateColumn)
+            ->whereBetween($dateColumn, [$start, $end])
+            ->when(
+                $status !== null,
+                fn ($q) => $q->where('status', $status),
+                fn ($q) => $q->where('status', '!=', FridgeUnitBarcode::STATUS_VOID)
+            )
+            ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))
+            ->selectRaw('product_id, COALESCE(size, "") as size, branch_id, COUNT(*) as total_qty')
+            ->groupBy('product_id', DB::raw('COALESCE(size, "")'), 'branch_id')
+            ->get();
+
+        $wanted = $pairs->mapWithKeys(fn (array $p) => [$p['product_id'].'|'.$p['size'] => true]);
+
+        $grouped = collect();
+        foreach ($rows as $row) {
+            $key = ((int) $row->product_id).'|'.(string) $row->size;
+            if (! $wanted->has($key)) {
+                continue;
+            }
+            if (! $grouped->has($key)) {
+                $grouped[$key] = collect();
+            }
+            $grouped[$key][(int) $row->branch_id] = (float) $row->total_qty;
+        }
+
+        return $grouped;
+    }
+
+    /**
      * @param  array<string, mixed>  $cfg
      * @param  Collection<string, Collection<int, float>>  $salesRows
+     * @param  Collection<string, Collection<int, float>>  $wasteRows
+     * @param  Collection<string, Collection<int, float>>  $codedRows
      * @param  Collection<int, string>  $branchNames
      * @param  Collection<string, Collection<int, float>>  $stockByProductSize
      * @param  Collection<string, Collection<int, float>>  $expiredByProductSize
@@ -420,6 +527,8 @@ class FridgeController extends Controller
     private static function attachSalesStats(
         array $cfg,
         Collection $salesRows,
+        Collection $wasteRows,
+        Collection $codedRows,
         Collection $branchNames,
         Collection $stockByProductSize,
         Collection $expiredByProductSize,
@@ -428,6 +537,8 @@ class FridgeController extends Controller
     ): array {
         $key = ((int) $cfg['product_id']).'|'.(string) ($cfg['size'] ?? '');
         $byBranch = $salesRows->get($key, collect());
+        $wasteByBranch = $wasteRows->get($key, collect());
+        $codedByBranch = $codedRows->get($key, collect());
         $stockByBranch = $stockByProductSize->get($key, collect());
         $expiredByBranch = $expiredByProductSize->get($key, collect());
 
@@ -436,8 +547,10 @@ class FridgeController extends Controller
             : $branchNames->keys()->map(fn ($id) => (int) $id)->values();
 
         $salesByBranch = $branchIds
-            ->map(function (int $bid) use ($byBranch, $stockByBranch, $expiredByBranch, $branchNames, $days) {
+            ->map(function (int $bid) use ($byBranch, $wasteByBranch, $codedByBranch, $stockByBranch, $expiredByBranch, $branchNames, $days) {
                 $total = (float) ($byBranch[$bid] ?? 0);
+                $wasteTotal = (float) ($wasteByBranch[$bid] ?? 0);
+                $codedTotal = (float) ($codedByBranch[$bid] ?? 0);
                 $stock = (float) ($stockByBranch[$bid] ?? 0);
                 $expired = (float) ($expiredByBranch[$bid] ?? 0);
 
@@ -446,11 +559,17 @@ class FridgeController extends Controller
                     'branch_name' => (string) ($branchNames[$bid] ?? ('فرع #'.$bid)),
                     'total' => round($total, 2),
                     'avg_daily' => round($total / max(1, $days), 2),
+                    'waste_total' => round($wasteTotal, 2),
+                    'waste_avg_daily' => round($wasteTotal / max(1, $days), 2),
+                    'coded_total' => round($codedTotal, 2),
+                    'coded_avg_daily' => round($codedTotal / max(1, $days), 2),
                     'stock_qty' => round($stock, 2),
                     'expired_qty' => round($expired, 2),
                 ];
             })
             ->filter(fn (array $row) => $row['avg_daily'] > 0
+                || $row['waste_avg_daily'] > 0
+                || $row['coded_avg_daily'] > 0
                 || abs($row['stock_qty']) > 0.0001
                 || abs($row['expired_qty']) > 0.0001)
             ->sortBy('branch_name', SORT_NATURAL | SORT_FLAG_CASE)
@@ -459,6 +578,10 @@ class FridgeController extends Controller
 
         $total = round(collect($salesByBranch)->sum('total'), 2);
         $avg = round($total / max(1, $days), 2);
+        $wasteTotal = round(collect($salesByBranch)->sum('waste_total'), 2);
+        $wasteAvg = round($wasteTotal / max(1, $days), 2);
+        $codedTotal = round(collect($salesByBranch)->sum('coded_total'), 2);
+        $codedAvg = round($codedTotal / max(1, $days), 2);
         $stockQty = round(collect($salesByBranch)->sum('stock_qty'), 2);
         $expiredQty = round(collect($salesByBranch)->sum('expired_qty'), 2);
 
@@ -466,6 +589,10 @@ class FridgeController extends Controller
             $match = collect($salesByBranch)->firstWhere('branch_id', $branchId);
             $total = (float) ($match['total'] ?? 0);
             $avg = (float) ($match['avg_daily'] ?? 0);
+            $wasteTotal = (float) ($match['waste_total'] ?? ($wasteByBranch[(int) $branchId] ?? 0));
+            $wasteAvg = (float) ($match['waste_avg_daily'] ?? round($wasteTotal / max(1, $days), 2));
+            $codedTotal = (float) ($match['coded_total'] ?? ($codedByBranch[(int) $branchId] ?? 0));
+            $codedAvg = (float) ($match['coded_avg_daily'] ?? round($codedTotal / max(1, $days), 2));
             $stockQty = (float) ($match['stock_qty'] ?? ($stockByBranch[(int) $branchId] ?? 0));
             $expiredQty = (float) ($match['expired_qty'] ?? ($expiredByBranch[(int) $branchId] ?? 0));
             $salesByBranch = $match ? [$match] : [[
@@ -473,6 +600,10 @@ class FridgeController extends Controller
                 'branch_name' => (string) ($branchNames[(int) $branchId] ?? ('فرع #'.$branchId)),
                 'total' => 0.0,
                 'avg_daily' => 0.0,
+                'waste_total' => round($wasteTotal, 2),
+                'waste_avg_daily' => round($wasteAvg, 2),
+                'coded_total' => round($codedTotal, 2),
+                'coded_avg_daily' => round($codedAvg, 2),
                 'stock_qty' => round($stockQty, 2),
                 'expired_qty' => round($expiredQty, 2),
             ]];
@@ -481,6 +612,10 @@ class FridgeController extends Controller
         $cfg['sales_by_branch'] = $salesByBranch;
         $cfg['sales_total'] = $total;
         $cfg['sales_avg_daily'] = $avg;
+        $cfg['waste_total'] = $wasteTotal;
+        $cfg['waste_avg_daily'] = $wasteAvg;
+        $cfg['coded_total'] = $codedTotal;
+        $cfg['coded_avg_daily'] = $codedAvg;
         $cfg['stock_qty'] = $stockQty;
         $cfg['expired_qty'] = $expiredQty;
 
