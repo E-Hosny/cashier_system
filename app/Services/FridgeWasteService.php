@@ -331,58 +331,17 @@ class FridgeWasteService
     /**
      * @return array{
      *   stock_total: int,
-     *   groups: list<array<string, mixed>>,
      *   recent_waste: list<array<string, mixed>>
      * }
      */
     public function buildForBranch(int $tenantId, int $branchId): array
     {
-        $inStock = FridgeUnitBarcode::query()
-            ->with(['product:id,name'])
+        $stockTotal = FridgeUnitBarcode::query()
             ->where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
             ->whereNotNull('coded_at')
-            ->orderBy('coded_at')
-            ->orderBy('id')
-            ->get();
-
-        $grouped = $inStock
-            ->groupBy(fn (FridgeUnitBarcode $unit) => implode('|', [
-                $unit->product_id,
-                (string) ($unit->size ?? ''),
-                optional($unit->coded_at)->toDateString() ?? '',
-            ]))
-            ->map(function ($units) {
-                /** @var FridgeUnitBarcode $first */
-                $first = $units->first();
-                $codedAt = optional($first->coded_at)->toDateString();
-                $ageDays = $this->ageDaysForUnit($first);
-
-                return [
-                    'key' => $first->product_id.'|'.($first->size ?? '').'|'.$codedAt,
-                    'product_id' => (int) $first->product_id,
-                    'product_name' => $first->product?->name ?? '—',
-                    'size' => (string) ($first->size ?? ''),
-                    'coded_at' => $codedAt,
-                    'quantity' => $units->count(),
-                    'age_days' => $ageDays,
-                    'age_label' => $this->ageLabel($ageDays),
-                    'units' => $units->map(fn (FridgeUnitBarcode $unit) => [
-                        'id' => $unit->id,
-                        'unit_code' => $unit->unit_code,
-                        'short_code' => $unit->short_code,
-                        'coded_at' => optional($unit->coded_at)->toDateString(),
-                    ])->values()->all(),
-                ];
-            })
-            ->sortBy([
-                ['product_name', 'asc'],
-                ['size', 'asc'],
-                ['coded_at', 'asc'],
-            ])
-            ->values()
-            ->all();
+            ->count();
 
         $recent = FridgeUnitBarcode::query()
             ->with(['product:id,name', 'wastedByUser:id,name'])
@@ -408,8 +367,7 @@ class FridgeWasteService
             ->all();
 
         return [
-            'stock_total' => $inStock->count(),
-            'groups' => $grouped,
+            'stock_total' => $stockTotal,
             'recent_waste' => $recent,
         ];
     }

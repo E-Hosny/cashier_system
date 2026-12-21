@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { Head, router, usePage } from '@inertiajs/vue3';
 import axios from 'axios';
 import AppLayout from '@/Layouts/AppLayout.vue';
@@ -8,7 +8,6 @@ import { translateSize } from '@/utils/productSizes';
 const props = defineProps({
     branch: { type: Object, required: true },
     stockTotal: { type: Number, default: 0 },
-    groups: { type: Array, default: () => [] },
     recentWaste: { type: Array, default: () => [] },
 });
 
@@ -16,9 +15,6 @@ const page = usePage();
 const flashSuccess = computed(() => page.props.flash?.success || '');
 const flashError = computed(() => page.props.flash?.error || '');
 
-const search = ref('');
-const showOldOnly = ref(false);
-const expandedGroups = ref({});
 const scanCode = ref('');
 const shortCode = ref('');
 const scanNote = ref('');
@@ -28,25 +24,6 @@ const scanSuccess = ref('');
 const scanInput = ref(null);
 const shortInput = ref(null);
 let scanTimer = null;
-
-const filteredGroups = computed(() => {
-    const q = search.value.trim().toLowerCase();
-    return (props.groups || []).filter((g) => {
-        if (showOldOnly.value && (g.age_days == null || g.age_days < 1)) return false;
-        if (!q) return true;
-        const hay = `${g.product_name} ${translateSize(g.size)} ${g.coded_at} ${(g.units || [])
-            .map((u) => `${u.unit_code} ${u.short_code || ''}`)
-            .join(' ')}`.toLowerCase();
-        return hay.includes(q);
-    });
-});
-
-watch(
-    () => props.recentWaste,
-    () => {
-        scanSuccess.value = scanSuccess.value || '';
-    }
-);
 
 function focusScan(message = '', source = 'barcode') {
     if (message) scanError.value = message;
@@ -130,23 +107,8 @@ async function submitScanWithCode(code, source = 'barcode') {
     }
 }
 
-function toggleGroup(key) {
-    expandedGroups.value = {
-        ...expandedGroups.value,
-        [key]: !expandedGroups.value[key],
-    };
-}
-
 function refresh() {
     router.reload({ preserveScroll: true });
-}
-
-function ageClass(days) {
-    if (days == null) return 'bg-gray-100 text-gray-700';
-    if (days <= 0) return 'bg-emerald-100 text-emerald-900';
-    if (days === 1) return 'bg-amber-100 text-amber-950';
-    if (days === 2) return 'bg-orange-100 text-orange-950';
-    return 'bg-rose-100 text-rose-950';
 }
 
 onMounted(() => focusScan());
@@ -242,76 +204,6 @@ onUnmounted(() => clearScanTimer());
                     />
                     <p v-if="scanError" class="text-sm font-bold text-rose-700">{{ scanError }}</p>
                     <p v-else-if="scanSuccess" class="text-sm font-bold text-emerald-800">{{ scanSuccess }}</p>
-                </div>
-
-                <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-4 flex flex-col sm:flex-row gap-3 sm:items-center">
-                    <input
-                        v-model="search"
-                        type="search"
-                        placeholder="بحث بالمنتج أو التاريخ أو كود الوحدة..."
-                        class="flex-1 rounded-lg border-gray-300 text-sm"
-                    />
-                    <label class="inline-flex items-center gap-2 text-sm text-gray-700 whitespace-nowrap">
-                        <input v-model="showOldOnly" type="checkbox" class="rounded border-gray-300" />
-                        عرض الأقدم فقط (ليس اليوم)
-                    </label>
-                </div>
-
-                <div v-if="!filteredGroups.length" class="bg-white rounded-xl shadow-sm border border-dashed border-gray-200 p-10 text-center text-gray-500">
-                    لا يوجد مخزون ظاهر في تلاجة هذا الفرع{{ search || showOldOnly ? ' حسب التصفية' : '' }}.
-                </div>
-
-                <div v-else class="space-y-3">
-                    <p class="text-xs text-gray-500 px-1">
-                        القائمة للمراجعة فقط — لتسجيل الهالك امسح باركود الوحدة من الحقل أعلاه.
-                    </p>
-                    <div
-                        v-for="group in filteredGroups"
-                        :key="group.key"
-                        class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden"
-                    >
-                        <button
-                            type="button"
-                            class="w-full text-right p-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between hover:bg-gray-50 transition"
-                            @click="toggleGroup(group.key)"
-                        >
-                            <div class="min-w-0">
-                                <div class="font-bold text-gray-900 text-base break-words">
-                                    {{ group.product_name }}
-                                    <span v-if="group.size" class="text-gray-500 font-medium">· {{ translateSize(group.size) }}</span>
-                                </div>
-                                <div class="mt-1 flex flex-wrap items-center gap-2 text-sm">
-                                    <span class="font-mono text-gray-800 bg-gray-50 border border-gray-200 rounded-md px-2 py-0.5">
-                                        {{ group.coded_at }}
-                                    </span>
-                                    <span class="rounded-md px-2 py-0.5 text-xs font-bold" :class="ageClass(group.age_days)">
-                                        {{ group.age_label }}
-                                    </span>
-                                    <span class="text-gray-600">{{ group.quantity }} وحدة متاحة</span>
-                                </div>
-                            </div>
-                            <span class="text-xs font-semibold text-gray-500 shrink-0">
-                                {{ expandedGroups[group.key] ? 'إخفاء الأكواد' : 'عرض الأكواد' }}
-                            </span>
-                        </button>
-
-                        <div
-                            v-if="expandedGroups[group.key]"
-                            class="border-t border-gray-100 bg-slate-50 px-4 py-3"
-                        >
-                            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                                <div
-                                    v-for="unit in group.units"
-                                    :key="unit.id"
-                                    class="rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-xs text-gray-800 break-all"
-                                >
-                                    <span v-if="unit.short_code" class="font-black tracking-widest text-rose-800">{{ unit.short_code }}</span>
-                                    <span v-if="unit.short_code" class="text-gray-400 mx-1">·</span>
-                                    <span class="text-gray-600">{{ unit.unit_code }}</span>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
                 </div>
 
                 <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">

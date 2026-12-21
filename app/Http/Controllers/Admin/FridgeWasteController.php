@@ -43,7 +43,6 @@ class FridgeWasteController extends Controller
                 'name' => $branch->name,
             ],
             'stockTotal' => $payload['stock_total'],
-            'groups' => $payload['groups'],
             'recentWaste' => $payload['recent_waste'],
         ]);
     }
