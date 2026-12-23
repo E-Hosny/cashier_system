@@ -135,6 +135,69 @@ function isEmptyStaffCopy(html) {
     return /<meta\s+name=["']qz-empty["']\s+content=["']1["']/i.test(html);
 }
 
+// عرض الفاتورة بالـ CSS px تقريباً مثل ورق 80mm في طباعة المتصفح
+const RECEIPT_CSS_WIDTH = 300;
+const RECEIPT_RENDER_SCALE = 2;
+
+function waitForIframeAssets(doc) {
+    const images = Array.from(doc.images || []);
+    const imagePromises = images.map((img) => (img.complete
+        ? Promise.resolve()
+        : new Promise((resolve) => {
+            img.addEventListener('load', resolve, { once: true });
+            img.addEventListener('error', resolve, { once: true });
+        })));
+    const fontsReady = doc.fonts?.ready ? doc.fonts.ready.catch(() => {}) : Promise.resolve();
+
+    return Promise.all([...imagePromises, fontsReady]);
+}
+
+/**
+ * QZ Tray يرسم HTML بمحرّك Java الذي لا يوصّل الحروف العربية على بعض الأجهزة،
+ * لذلك نرسم الفاتورة بالمتصفح (تشكيل عربي صحيح) ونرسلها كصورة.
+ */
+async function renderHtmlToPngBase64(html) {
+    const { default: html2canvas } = await import('html2canvas');
+
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.style.cssText = `position:fixed;left:-10000px;top:0;width:${RECEIPT_CSS_WIDTH}px;height:10px;border:0;visibility:hidden;`;
+    document.body.appendChild(iframe);
+
+    try {
+        const loaded = new Promise((resolve) => {
+            iframe.onload = resolve;
+        });
+        iframe.srcdoc = html;
+        await loaded;
+
+        const doc = iframe.contentDocument;
+        if (!doc?.body) {
+            throw new Error('تعذر تجهيز الفاتورة للطباعة.');
+        }
+
+        await waitForIframeAssets(doc);
+
+        const height = Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight);
+        iframe.style.height = `${height}px`;
+
+        const canvas = await html2canvas(doc.documentElement, {
+            backgroundColor: '#ffffff',
+            scale: RECEIPT_RENDER_SCALE,
+            width: RECEIPT_CSS_WIDTH,
+            height,
+            windowWidth: RECEIPT_CSS_WIDTH,
+            windowHeight: height,
+            useCORS: true,
+            logging: false,
+        });
+
+        return canvas.toDataURL('image/png').split(',')[1];
+    } finally {
+        iframe.remove();
+    }
+}
+
 export async function printHtmlToPrinter(printerName, html) {
     if (!printerName) {
         throw new Error('اسم الطابعة غير محدد.');
@@ -142,17 +205,36 @@ export async function printHtmlToPrinter(printerName, html) {
 
     const qz = await ensureQzConnected();
 
+    let imageBase64 = null;
+    try {
+        imageBase64 = await renderHtmlToPngBase64(html);
+    } catch (error) {
+        console.warn('Receipt image render failed, sending HTML to QZ instead:', error);
+    }
+
+    if (imageBase64) {
+        const config = qz.configs.create(printerName, {
+            scaleContent: true,
+            colorType: 'blackwhite',
+        });
+
+        return qz.print(config, [{
+            type: 'pixel',
+            format: 'image',
+            flavor: 'base64',
+            data: imageBase64,
+        }]);
+    }
+
     const config = qz.configs.create(printerName, {
         scaleContent: true,
     });
 
-    const data = [{
+    return qz.print(config, [{
         type: 'html',
         format: 'plain',
         data: html,
-    }];
-
-    return qz.print(config, data);
+    }]);
 }
 
 /**
