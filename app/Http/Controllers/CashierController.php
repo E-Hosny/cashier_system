@@ -185,6 +185,20 @@ class CashierController extends Controller
         }
 
         if (! $unit) {
+            $short = $barcodeService->normalizeShortCode(strtoupper($code));
+            $used = $short
+                ? FridgeUnitBarcode::query()
+                    ->where('tenant_id', $tenant->id)
+                    ->where('branch_id', $branchId)
+                    ->where('short_code', $short)
+                    ->orderByDesc('id')
+                    ->first()
+                : null;
+
+            if ($used) {
+                return response()->json(['message' => $this->fridgeUnitUnavailableMessage($used)], 422);
+            }
+
             return response()->json(['message' => 'كود الوحدة غير معروف.'], 422);
         }
 
@@ -198,7 +212,7 @@ class CashierController extends Controller
         }
 
         if ($unit->status !== FridgeUnitBarcode::STATUS_IN_STOCK) {
-            return response()->json(['message' => 'هذا الكود تم بيعه مسبقاً أو غير متاح.'], 422);
+            return response()->json(['message' => $this->fridgeUnitUnavailableMessage($unit)], 422);
         }
 
         if (
@@ -753,6 +767,22 @@ class CashierController extends Controller
         } finally {
             optional($lock)->release();
         }
+    }
+
+    protected function fridgeUnitUnavailableMessage(FridgeUnitBarcode $unit): string
+    {
+        $tz = config('app.timezone');
+
+        return match ($unit->status) {
+            FridgeUnitBarcode::STATUS_SOLD => 'هذا الكود تم بيعه مسبقاً'
+                .($unit->order_id ? ' في الفاتورة '.(Order::query()->whereKey($unit->order_id)->value('invoice_number') ?? '#'.$unit->order_id) : '')
+                .($unit->sold_at ? ' بتاريخ '.$unit->sold_at->copy()->timezone($tz)->format('Y-m-d h:i A') : '')
+                .'.',
+            FridgeUnitBarcode::STATUS_WASTED => 'هذا الكود تم سحبه هالك مسبقاً.',
+            FridgeUnitBarcode::STATUS_SHORTAGE => 'هذا الكود مسجل عجز.',
+            FridgeUnitBarcode::STATUS_VOID => 'هذا الكود ملغي.',
+            default => 'هذا الكود تم بيعه مسبقاً أو غير متاح.',
+        };
     }
 
     protected function isClientRequestIdUniqueViolation(QueryException $e): bool
