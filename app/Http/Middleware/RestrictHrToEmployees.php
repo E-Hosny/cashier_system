@@ -9,7 +9,8 @@ use Symfony\Component\HttpFoundation\Response;
 class RestrictHrToEmployees
 {
     /**
-     * مسؤول الموظفين يصل فقط للوحة التحكم وصفحة الموظفين والملف الشخصي.
+     * مسؤول الموظفين يصل للوحة التحكم وصفحة الموظفين والملف الشخصي،
+     * وأي شاشة إضافية تُمنح له صراحة عبر الصلاحيات (مثل مراقبة التلاجة).
      */
     public function handle(Request $request, Closure $next): Response
     {
@@ -23,6 +24,7 @@ class RestrictHrToEmployees
             'admin.employees.*',
             'admin.closing-photo-reports.browse',
             'admin.closing-photo-reports.shortages',
+            'admin.fridge-monitor.*',
             'profile.show',
             'user-profile-information.update',
             'user-password.update',
