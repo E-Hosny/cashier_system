@@ -25,6 +25,7 @@ class RestrictHrToEmployees
             'admin.closing-photo-reports.browse',
             'admin.closing-photo-reports.shortages',
             'admin.fridge-monitor.*',
+            'admin.fridge-waste.*',
             'profile.show',
             'user-profile-information.update',
             'user-password.update',
