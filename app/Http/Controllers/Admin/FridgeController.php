@@ -76,7 +76,13 @@ class FridgeController extends Controller
         $pendingSums = self::pendingUnitsByConfigId();
         $salesPeriod = self::resolveSalesPeriod($salesFilters);
 
-        $mapConfig = function (FridgeProductConfig $c) use ($fridgeService, $pendingSums) {
+        $allConfigs = FridgeProductConfig::query()
+            ->with(['product:id,name,size_variants,type', 'ingredientRules.rawMaterial:id,name,consume_unit'])
+            ->orderBy('id')
+            ->get();
+        $recipeByConfig = $fridgeService->recipeIngredientsForConfigs($allConfigs);
+
+        $mapConfig = function (FridgeProductConfig $c) use ($fridgeService, $pendingSums, $recipeByConfig) {
             $variants = $c->product?->size_variants ?? [];
             $sizeLabel = $c->size !== '' ? $c->size : (count($variants) ? null : '—');
 
@@ -97,7 +103,9 @@ class FridgeController extends Controller
                     'raw_material_id' => $r->raw_material_id,
                     'name' => $r->rawMaterial?->name,
                     'deduct_on_sale' => $r->deduct_on_sale,
+                    'show_on_coding' => (bool) $r->show_on_coding,
                 ])->values()->all(),
+                'recipe_ingredients' => $recipeByConfig[(int) $c->id] ?? [],
                 'sale_ingredients' => $fridgeService->saleIngredientsForDisplay($c),
                 'pending_units' => (float) ($pendingSums[$c->id] ?? 0),
                 'sales_by_branch' => [],
@@ -109,11 +117,6 @@ class FridgeController extends Controller
                 'coded_avg_daily' => 0.0,
             ];
         };
-
-        $allConfigs = FridgeProductConfig::query()
-            ->with(['product:id,name,size_variants,type', 'ingredientRules.rawMaterial:id,name,consume_unit'])
-            ->orderBy('id')
-            ->get();
 
         $configs = $allConfigs->where('is_active', true)->values()->map($mapConfig);
         $archivedConfigs = $allConfigs->where('is_active', false)->values()->map($mapConfig);
@@ -698,6 +701,7 @@ class FridgeController extends Controller
             'ingredient_rules' => 'nullable|array',
             'ingredient_rules.*.raw_material_id' => 'required|integer',
             'ingredient_rules.*.deduct_on_sale' => 'boolean',
+            'ingredient_rules.*.show_on_coding' => 'boolean',
         ]);
 
         $product = Product::query()->where('type', 'finished')->findOrFail($data['product_id']);
@@ -736,9 +740,7 @@ class FridgeController extends Controller
             ]);
         }
 
-        if ($data['deduct_on_sale'] === 'custom') {
-            $this->fridgeService->syncIngredientRules($config, $this->saleRulesFromRequest($data['ingredient_rules'] ?? []));
-        }
+        $this->fridgeService->syncIngredientRules($config, $this->saleRulesFromRequest($data['ingredient_rules'] ?? [], $data['deduct_on_sale']));
 
         return back()->with('success', $archived ? 'تمت استعادة منتج التلاجة من الأرشيف وتفعيله.' : 'تمت إضافة منتج التلاجة.');
     }
@@ -755,6 +757,7 @@ class FridgeController extends Controller
             'ingredient_rules' => 'nullable|array',
             'ingredient_rules.*.raw_material_id' => 'required|integer',
             'ingredient_rules.*.deduct_on_sale' => 'boolean',
+            'ingredient_rules.*.show_on_coding' => 'boolean',
         ]);
 
         $config->update([
@@ -762,10 +765,7 @@ class FridgeController extends Controller
             'deduct_on_sale' => $data['deduct_on_sale'],
         ]);
 
-        $config->ingredientRules()->delete();
-        if ($data['deduct_on_sale'] === 'custom') {
-            $this->fridgeService->syncIngredientRules($config, $this->saleRulesFromRequest($data['ingredient_rules'] ?? []));
-        }
+        $this->fridgeService->syncIngredientRules($config, $this->saleRulesFromRequest($data['ingredient_rules'] ?? [], $data['deduct_on_sale']));
 
         return back()->with('success', 'تم تحديث إعدادات منتج التلاجة.');
     }
@@ -1090,18 +1090,21 @@ class FridgeController extends Controller
 
     /**
      * @param  array<int, array<string, mixed>>  $rows
-     * @return array<int, array{deduct_on_pull: bool, deduct_on_sale: bool}>
+     * @return array<int, array{deduct_on_pull: bool, deduct_on_sale: bool, show_on_coding: bool}>
      */
-    private function saleRulesFromRequest(array $rows): array
+    private function saleRulesFromRequest(array $rows, string $deductMode): array
     {
         $rules = [];
         foreach ($rows as $rule) {
-            if (! ($rule['deduct_on_sale'] ?? false)) {
+            $deductOnSale = $deductMode === FridgeProductConfig::MODE_CUSTOM && (bool) ($rule['deduct_on_sale'] ?? false);
+            $showOnCoding = (bool) ($rule['show_on_coding'] ?? false);
+            if (! $deductOnSale && ! $showOnCoding) {
                 continue;
             }
             $rules[(int) $rule['raw_material_id']] = [
                 'deduct_on_pull' => false,
-                'deduct_on_sale' => true,
+                'deduct_on_sale' => $deductOnSale,
+                'show_on_coding' => $showOnCoding,
             ];
         }
 
@@ -1168,6 +1171,7 @@ class FridgeController extends Controller
         ]);
 
         $configs = FridgeProductConfig::query()
+            ->with('ingredientRules')
             ->where('is_active', true)
             ->whereIn('id', collect($data['items'])->pluck('fridge_product_config_id'))
             ->get()
@@ -1206,12 +1210,19 @@ class FridgeController extends Controller
         return response()->json([
             'id' => $label->id,
             'label_code' => $label->label_code,
-            'items' => $label->items->map(fn (FridgePendingLabelItem $item) => [
-                'fridge_product_config_id' => $item->fridge_product_config_id,
-                'product_name' => $item->product?->name,
-                'size' => $item->size,
-                'unit_count' => (float) $item->unit_count,
-            ])->values()->all(),
+            'items' => $label->items->map(function (FridgePendingLabelItem $item) use ($configs) {
+                $config = $configs->get((int) $item->fridge_product_config_id);
+
+                return [
+                    'fridge_product_config_id' => $item->fridge_product_config_id,
+                    'product_name' => $item->product?->name,
+                    'size' => $item->size,
+                    'unit_count' => (float) $item->unit_count,
+                    'coding_ingredients' => $config
+                        ? $this->fridgeService->codingIngredientsForDisplay($config, (float) $item->unit_count, $item->ingredient_mode)
+                        : [],
+                ];
+            })->values()->all(),
         ]);
     }
 
@@ -1266,6 +1277,11 @@ class FridgeController extends Controller
                 'unit_count' => (float) $label->unit_count,
                 'product_name' => $label->product?->name,
                 'size' => $label->size,
+                'coding_ingredients' => $this->fridgeService->codingIngredientsForDisplay(
+                    $config,
+                    (float) $label->unit_count,
+                    $label->ingredient_mode
+                ),
             ]);
         }
 
@@ -1280,6 +1296,23 @@ class FridgeController extends Controller
         }
 
         $lines = $label->resolveLines();
+        $lines->each(function (FridgePendingLabelItem $item) {
+            $item->loadMissing(['config.ingredientRules']);
+        });
+
+        $linePayload = $lines->map(function (FridgePendingLabelItem $item) {
+            $config = $item->config;
+            $mode = $item->ingredient_mode ?: $config?->deduct_on_sale;
+
+            return [
+                'product_name' => $item->product?->name ?? '—',
+                'size' => $item->size,
+                'unit_count' => (float) $item->unit_count,
+                'coding_ingredients' => $config
+                    ? $this->fridgeService->codingIngredientsForDisplay($config, (float) $item->unit_count, $mode)
+                    : [],
+            ];
+        })->values();
 
         return Inertia::render('Admin/RawMaterials/PrintFridgeLabel', [
             'label' => [
@@ -1287,15 +1320,12 @@ class FridgeController extends Controller
                 'status' => $label->status,
                 'unit_count' => $lines->count() === 1 ? (float) $lines->first()->unit_count : null,
                 'size' => $lines->count() === 1 ? $lines->first()->size : null,
+                'coding_ingredients' => $lines->count() === 1 ? ($linePayload->first()['coding_ingredients'] ?? []) : [],
             ],
             'productName' => $lines->count() === 1
                 ? ($lines->first()->product?->name ?? '')
                 : 'كود مجمّع — '.$lines->count().' منتجات',
-            'lines' => $lines->map(fn (FridgePendingLabelItem $item) => [
-                'product_name' => $item->product?->name ?? '—',
-                'size' => $item->size,
-                'unit_count' => (float) $item->unit_count,
-            ])->values()->all(),
+            'lines' => $linePayload->all(),
         ]);
     }
 

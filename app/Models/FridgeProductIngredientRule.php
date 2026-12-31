@@ -12,6 +12,7 @@ class FridgeProductIngredientRule extends Model
         'raw_material_id',
         'deduct_on_pull',
         'deduct_on_sale',
+        'show_on_coding',
     ];
 
     protected function casts(): array
@@ -19,6 +20,7 @@ class FridgeProductIngredientRule extends Model
         return [
             'deduct_on_pull' => 'boolean',
             'deduct_on_sale' => 'boolean',
+            'show_on_coding' => 'boolean',
         ];
     }
 

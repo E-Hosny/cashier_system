@@ -299,7 +299,9 @@ async function loadIngredients() {
         raw_material_id: ing.raw_material_id,
         name: ing.name,
         quantity_consumed: ing.quantity_consumed,
+        consume_unit: ing.consume_unit || '',
         deduct_on_sale: !!prev[ing.raw_material_id]?.deduct_on_sale,
+        show_on_coding: !!prev[ing.raw_material_id]?.show_on_coding,
     }));
 }
 
@@ -329,8 +331,8 @@ watch([() => configForm.product_id, () => configForm.size], () => {
 
 watch(
     () => configForm.deduct_on_sale,
-    (mode) => {
-        if (mode === 'custom' && configForm.product_id) {
+    () => {
+        if (showConfigForm.value && configForm.product_id) {
             loadIngredients();
         }
     }
@@ -354,30 +356,25 @@ async function openEditConfig(cfg) {
     configForm.deduct_on_sale = cfg.deduct_on_sale;
     showConfigForm.value = true;
 
-    if (cfg.deduct_on_sale === 'custom') {
-        await loadIngredients();
-        const existing = {};
-        (cfg.ingredient_rules || []).forEach((r) => {
-            existing[r.raw_material_id] = r;
-        });
-        configForm.ingredient_rules = configForm.ingredient_rules.map((ing) => ({
-            ...ing,
-            deduct_on_sale: !!existing[ing.raw_material_id]?.deduct_on_sale,
-        }));
-    } else {
-        configForm.ingredient_rules = [];
-    }
+    await loadIngredients();
+    const existing = {};
+    (cfg.ingredient_rules || []).forEach((r) => {
+        existing[r.raw_material_id] = r;
+    });
+    configForm.ingredient_rules = configForm.ingredient_rules.map((ing) => ({
+        ...ing,
+        deduct_on_sale: !!existing[ing.raw_material_id]?.deduct_on_sale,
+        show_on_coding: !!existing[ing.raw_material_id]?.show_on_coding,
+    }));
 }
 
 function buildIngredientRulesPayload() {
-    if (configForm.deduct_on_sale !== 'custom') {
-        return [];
-    }
     return configForm.ingredient_rules
-        .filter((r) => r.deduct_on_sale)
+        .filter((r) => r.show_on_coding || (configForm.deduct_on_sale === 'custom' && r.deduct_on_sale))
         .map((r) => ({
             raw_material_id: r.raw_material_id,
-            deduct_on_sale: true,
+            deduct_on_sale: configForm.deduct_on_sale === 'custom' && !!r.deduct_on_sale,
+            show_on_coding: !!r.show_on_coding,
         }));
 }
 
@@ -424,7 +421,7 @@ function submitConfig() {
     }
 }
 
-const showSaleIngredients = computed(() => configForm.deduct_on_sale === 'custom');
+const showConfigIngredients = computed(() => !!configForm.product_id);
 
 function archiveConfig(id) {
     if (!confirm('أرشفة هذا المنتج؟ لن يظهر في جدول المخزون ولا في خانة التلاجة بالكاشير.')) return;
@@ -651,6 +648,43 @@ function formatIngredientQty(qty) {
     if (Number.isNaN(n)) return '—';
     return n % 1 === 0 ? String(n) : n.toFixed(2);
 }
+
+function codingIngredientsFor(cfg, unitCount, mode) {
+    if (!cfg || mode === 'none') return [];
+    const n = parseFloat(unitCount);
+    if (!n || n < 0.001) return [];
+    const recipe = cfg.recipe_ingredients || [];
+    const shown = recipe.filter((row) => row.show_on_coding);
+    if (!shown.length) return [];
+
+    let allowedIds = null;
+    if (mode === 'custom') {
+        const customIds = recipe.filter((row) => row.deduct_on_sale).map((row) => row.raw_material_id);
+        if (!(customIds.length === 0 && cfg.deduct_on_sale === 'all')) {
+            allowedIds = new Set(customIds);
+        }
+    }
+
+    return shown
+        .filter((row) => !allowedIds || allowedIds.has(row.raw_material_id))
+        .map((row) => ({
+            ...row,
+            total: n * (parseFloat(row.quantity_consumed) || 0),
+        }));
+}
+
+function codingIngredientLine(ing) {
+    const unit = ing.consume_unit ? ` ${ing.consume_unit}` : '';
+    return `${ing.name}: ${formatIngredientQty(ing.total)}${unit}`;
+}
+
+const printModalConfig = computed(() =>
+    configs.value.find((x) => x.id === printModal.value.configId) || null
+);
+
+const printModalCodingIngredients = computed(() =>
+    codingIngredientsFor(printModalConfig.value, printModal.value.unit_count, printModal.value.ingredient_mode)
+);
 
 function stockForConfig(cfg) {
     const row = (props.fridge?.stocks || []).find(
@@ -1570,22 +1604,34 @@ function formatSalesQty(n) {
                         </select>
                     </div>
                     <div
-                        v-if="showSaleIngredients"
-                        class="border border-amber-200 bg-amber-50 rounded-lg p-3 space-y-2 max-h-52 overflow-y-auto"
+                        v-if="showConfigIngredients"
+                        class="border border-amber-200 bg-amber-50 rounded-lg p-3 space-y-2 max-h-64 overflow-y-auto"
                     >
-                        <p v-if="!configForm.product_id" class="text-sm text-amber-800">اختر المنتج والمقاس أولاً.</p>
-                        <p v-else-if="!configForm.ingredient_rules.length" class="text-sm text-gray-600">لا توجد مقادير مربوطة بهذا المنتج/المقاس.</p>
+                        <p v-if="!configForm.ingredient_rules.length" class="text-sm text-gray-600">لا توجد مقادير مربوطة بهذا المنتج/المقاس.</p>
                         <template v-else>
-                            <p class="text-xs font-semibold text-amber-900 mb-1">المقادير التي تُخصم من مخزون الفرع عند البيع:</p>
-                            <label
+                            <p v-if="configForm.deduct_on_sale === 'custom'" class="text-xs font-semibold text-amber-900 mb-1">المقادير التي تُخصم من مخزون الفرع عند البيع:</p>
+                            <p class="text-xs font-semibold text-amber-900 mb-1">علّم المقدار ليظهر إجماليه جنب عدد الوحدات في شاشة التكويد والباركود.</p>
+                            <div
                                 v-for="(ing, idx) in configForm.ingredient_rules"
                                 :key="ing.raw_material_id"
-                                class="flex items-center gap-2 text-sm py-1 border-b border-amber-100 last:border-0 cursor-pointer"
+                                class="flex items-start gap-2 text-sm py-1.5 border-b border-amber-100 last:border-0"
                             >
-                                <input v-model="configForm.ingredient_rules[idx].deduct_on_sale" type="checkbox" class="rounded" />
-                                <span class="font-medium">{{ ing.name }}</span>
-                                <span class="text-gray-500 text-xs">({{ ing.quantity_consumed }} لكل وحدة)</span>
-                            </label>
+                                <input
+                                    v-if="configForm.deduct_on_sale === 'custom'"
+                                    v-model="configForm.ingredient_rules[idx].deduct_on_sale"
+                                    type="checkbox"
+                                    class="rounded mt-0.5"
+                                    title="يُخصم عند البيع"
+                                />
+                                <div class="flex-1 min-w-0">
+                                    <p class="font-medium">{{ ing.name }}</p>
+                                    <p class="text-gray-500 text-xs">({{ ing.quantity_consumed }} لكل وحدة)</p>
+                                    <label class="mt-1 flex items-center gap-2 text-xs text-amber-950 cursor-pointer">
+                                        <input v-model="configForm.ingredient_rules[idx].show_on_coding" type="checkbox" class="rounded" />
+                                        <span>يظهر في شاشة الكود</span>
+                                    </label>
+                                </div>
+                            </div>
                         </template>
                     </div>
                     <div class="flex gap-2 justify-end">
@@ -1617,6 +1663,11 @@ function formatSalesQty(n) {
                             <span>
                                 {{ cfg.product_name }}
                                 <span class="text-gray-500">({{ translateSize(cfg.size) }})</span>
+                                <span
+                                    v-for="ing in codingIngredientsFor(cfg, rowSelection[cfg.id]?.unit_count, combinedIngredientMode(cfg))"
+                                    :key="'cpre-' + cfg.id + '-' + ing.raw_material_id"
+                                    class="block text-[11px] text-gray-600"
+                                >{{ codingIngredientLine(ing) }}</span>
                             </span>
                             <strong class="text-left">
                                 {{ rowSelection[cfg.id]?.unit_count }} وحدة
@@ -1632,6 +1683,11 @@ function formatSalesQty(n) {
                             {{ row.product_name }}
                             <span v-if="row.size" class="text-gray-500">({{ translateSize(row.size) }})</span>
                             — {{ row.unit_count }} وحدة
+                            <span
+                                v-for="ing in (row.coding_ingredients || [])"
+                                :key="'cres-' + i + '-' + ing.raw_material_id"
+                                class="block text-[11px] text-gray-600"
+                            >{{ codingIngredientLine(ing) }}</span>
                         </li>
                     </ul>
                     <svg ref="combinedBarcodeSvg" class="mx-auto mb-2"></svg>
@@ -1673,9 +1729,14 @@ function formatSalesQty(n) {
                     تكويد — {{ printModal.productName }}
                     <span v-if="printModal.created" class="text-gray-700"> — {{ printModal.unit_count }} وحدة</span>
                 </h3>
+                <ul v-if="printModalCodingIngredients.length" class="text-sm text-gray-700 mb-3 space-y-0.5">
+                    <li v-for="ing in printModalCodingIngredients" :key="'print-ing-' + ing.raw_material_id">
+                        {{ codingIngredientLine(ing) }}
+                    </li>
+                </ul>
                 <template v-if="!printModal.created">
                     <label class="block text-sm font-semibold text-gray-800 mb-1">عدد الوحدات</label>
-                    <input v-model.number="printModal.unit_count" type="number" min="0.001" step="1" class="w-full border rounded-lg p-2 mb-4" />
+                    <input v-model.number="printModal.unit_count" type="number" min="0.001" step="1" class="w-full border rounded-lg p-2 mb-3" />
                     <div class="mb-4 space-y-2">
                         <p class="text-sm font-semibold text-gray-800">خصم المقادير عند بيع الوحدات دي</p>
                         <label class="flex items-start gap-2 text-sm cursor-pointer">

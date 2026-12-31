@@ -162,13 +162,106 @@ class FridgeInventoryService
     }
 
     /**
-     * @param  array<int, array{deduct_on_pull: bool, deduct_on_sale: bool}>  $rulesByMaterialId
+     * @param  Collection<int, FridgeProductConfig>  $configs
+     * @return array<int, array<int, array{raw_material_id: int, name: string, quantity_consumed: float, consume_unit: string, deduct_on_sale: bool, show_on_coding: bool}>>
+     */
+    public function recipeIngredientsForConfigs(Collection $configs): array
+    {
+        if ($configs->isEmpty()) {
+            return [];
+        }
+
+        $productIds = $configs->pluck('product_id')->unique()->filter()->values()->all();
+        $rows = DB::table('ingredients')
+            ->join('products', 'products.id', '=', 'ingredients.raw_material_id')
+            ->whereIn('ingredients.finished_product_id', $productIds)
+            ->select(
+                'ingredients.finished_product_id',
+                'ingredients.size',
+                'ingredients.raw_material_id',
+                'ingredients.quantity_consumed',
+                'products.name',
+                'products.consume_unit'
+            )
+            ->get()
+            ->groupBy(fn ($row) => ((int) $row->finished_product_id).'|'.(string) ($row->size ?? ''));
+
+        $out = [];
+        foreach ($configs as $config) {
+            $key = ((int) $config->product_id).'|'.(string) ($config->size ?? '');
+            $rules = ($config->relationLoaded('ingredientRules')
+                ? $config->ingredientRules
+                : $config->ingredientRules()->get()
+            )->keyBy('raw_material_id');
+
+            $out[(int) $config->id] = ($rows[$key] ?? collect())->map(function ($row) use ($rules) {
+                $rule = $rules->get((int) $row->raw_material_id);
+
+                return [
+                    'raw_material_id' => (int) $row->raw_material_id,
+                    'name' => $row->name ?? '—',
+                    'quantity_consumed' => (float) $row->quantity_consumed,
+                    'consume_unit' => $row->consume_unit ?? '',
+                    'deduct_on_sale' => (bool) ($rule?->deduct_on_sale),
+                    'show_on_coding' => (bool) ($rule?->show_on_coding),
+                ];
+            })->values()->all();
+        }
+
+        return $out;
+    }
+
+    /**
+     * @return array<int, array{raw_material_id: int, name: string, quantity_consumed: float, consume_unit: string, total: float}>
+     */
+    public function codingIngredientsForDisplay(FridgeProductConfig $config, float $unitCount, ?string $modeOverride = null): array
+    {
+        $mode = $this->modeForConfig($config, $modeOverride);
+        if ($mode === FridgeProductConfig::MODE_NONE || $unitCount <= 0) {
+            return [];
+        }
+
+        $recipe = $this->recipeIngredientsForConfigs(collect([$config]))[(int) $config->id] ?? [];
+        $showIds = collect($recipe)
+            ->filter(fn (array $row) => $row['show_on_coding'])
+            ->pluck('raw_material_id')
+            ->all();
+
+        if ($showIds === []) {
+            return [];
+        }
+
+        $allowedIds = $this->ingredientsToDeduct($config, 'sale', $mode)
+            ->pluck('raw_material_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        return collect($recipe)
+            ->filter(fn (array $row) => in_array($row['raw_material_id'], $showIds, true)
+                && in_array($row['raw_material_id'], $allowedIds, true))
+            ->map(fn (array $row) => [
+                'raw_material_id' => $row['raw_material_id'],
+                'name' => $row['name'],
+                'quantity_consumed' => $row['quantity_consumed'],
+                'consume_unit' => $row['consume_unit'],
+                'total' => $unitCount * (float) $row['quantity_consumed'],
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @param  array<int, array{deduct_on_pull?: bool, deduct_on_sale?: bool, show_on_coding?: bool}>  $rulesByMaterialId
      */
     public function syncIngredientRules(FridgeProductConfig $config, array $rulesByMaterialId): void
     {
         $config->ingredientRules()->delete();
         foreach ($rulesByMaterialId as $rawMaterialId => $flags) {
-            if (! ($flags['deduct_on_pull'] ?? false) && ! ($flags['deduct_on_sale'] ?? false)) {
+            if (
+                ! ($flags['deduct_on_pull'] ?? false)
+                && ! ($flags['deduct_on_sale'] ?? false)
+                && ! ($flags['show_on_coding'] ?? false)
+            ) {
                 continue;
             }
             FridgeProductIngredientRule::create([
@@ -176,6 +269,7 @@ class FridgeInventoryService
                 'raw_material_id' => (int) $rawMaterialId,
                 'deduct_on_pull' => (bool) ($flags['deduct_on_pull'] ?? false),
                 'deduct_on_sale' => (bool) ($flags['deduct_on_sale'] ?? false),
+                'show_on_coding' => (bool) ($flags['show_on_coding'] ?? false),
             ]);
         }
     }
