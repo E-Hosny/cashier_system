@@ -35,6 +35,7 @@ const printModal = ref({
     labelId: null,
     productName: '',
     unit_count: 1,
+    ingredient_mode: 'custom',
     label_code: '',
     created: false,
     assignBranchId: '',
@@ -53,6 +54,7 @@ const combinedModal = ref({
     label_code: '',
     labelId: null,
     resultLines: [],
+    ingredient_mode: 'custom',
     assignBranchId: '',
     assigning: false,
     assigned: false,
@@ -103,6 +105,7 @@ function openCombinedModal() {
         label_code: '',
         labelId: null,
         resultLines: [],
+        ingredient_mode: 'custom',
         assignBranchId: '',
         assigning: false,
         assigned: false,
@@ -114,6 +117,7 @@ function submitCombinedPrint() {
     const items = selectedRows.value.map((c) => ({
         fridge_product_config_id: c.id,
         unit_count: parseFloat(rowSelection.value[c.id]?.unit_count) || 1,
+        ingredient_mode: combinedIngredientMode(c),
     }));
 
     window.axios
@@ -196,6 +200,25 @@ const deductModes = [
     { value: 'all', label: 'كل المقادير' },
     { value: 'custom', label: 'مقادير محددة' },
 ];
+
+function defaultIngredientMode(cfg) {
+    if (cfg?.deduct_on_sale === 'all' || cfg?.deduct_on_sale === 'custom' || cfg?.deduct_on_sale === 'none') {
+        return cfg.deduct_on_sale;
+    }
+    return 'custom';
+}
+
+function combinedIngredientMode(cfg) {
+    if (combinedModal.value.ingredient_mode === 'all') return 'all';
+    return defaultIngredientMode(cfg);
+}
+
+function ingredientModeLabel(mode) {
+    if (mode === 'all') return 'كل مقادير المنتج';
+    if (mode === 'custom') return 'المقادير المحددة';
+    if (mode === 'none') return 'بدون خصم مقادير';
+    return 'حسب إعداد المنتج';
+}
 
 const selectedCategoryId = ref('');
 
@@ -481,6 +504,7 @@ function openPrint(cfg) {
         labelId: null,
         productName: cfg.product_name + (cfg.size ? ` (${translateSize(cfg.size)})` : ''),
         unit_count: 1,
+        ingredient_mode: defaultIngredientMode(cfg),
         label_code: '',
         created: false,
         assignBranchId: '',
@@ -497,7 +521,10 @@ function submitPrint() {
         return;
     }
     window.axios
-        .post(route('admin.fridge.labels.store', printModal.value.configId), { unit_count: n })
+        .post(route('admin.fridge.labels.store', printModal.value.configId), {
+            unit_count: n,
+            ingredient_mode: printModal.value.ingredient_mode,
+        })
         .then((res) => {
             printModal.value.created = true;
             printModal.value.label_code = res.data?.label_code || '';
@@ -668,7 +695,7 @@ function formatSalesQty(n) {
 
         <div class="flex flex-wrap justify-between items-center gap-3 no-print">
             <p class="text-gray-600 text-sm max-w-2xl">
-                التكويد يُنشئ ملصقاً؛ عند مسحه في الفرع تُضاف الوحدات للتلاجة فقط (بدون خصم مقادير). عند البيع من الكاشير يُخصم من التلاجة وتُطبَّق قواعد المقادير.
+                التكويد يُنشئ ملصقاً؛ عند مسحه في الفرع تُضاف الوحدات للتلاجة فقط (بدون خصم مقادير). عند البيع من الكاشير يُخصم من التلاجة حسب اختيار التكويد: المقادير المحددة أو كل مقادير المنتج.
                 <span v-if="isCentralView" class="block mt-1 text-cyan-800 font-medium">
                     لمخزون فرع واحد بالتفصيل: اختر اسم الفرع من قائمة «عرض المخزون» أعلى الصفحة.
                 </span>
@@ -1377,13 +1404,27 @@ function formatSalesQty(n) {
             <div class="bg-white rounded-xl shadow-xl max-w-md w-full p-6" dir="rtl">
                 <h3 class="text-lg font-bold mb-3">كود مجمّع للتلاجة</h3>
                 <template v-if="!combinedModal.created">
+                    <div class="mb-4 space-y-2">
+                        <p class="text-sm font-semibold text-gray-800">خصم المقادير عند بيع الوحدات دي</p>
+                        <label class="flex items-start gap-2 text-sm cursor-pointer">
+                            <input v-model="combinedModal.ingredient_mode" type="radio" value="custom" class="mt-1" />
+                            <span>المقادير المحددة في الجدول</span>
+                        </label>
+                        <label class="flex items-start gap-2 text-sm cursor-pointer">
+                            <input v-model="combinedModal.ingredient_mode" type="radio" value="all" class="mt-1" />
+                            <span>كل مقادير المنتج</span>
+                        </label>
+                    </div>
                     <ul class="text-sm mb-4 space-y-2 border rounded-lg p-3 bg-gray-50">
                         <li v-for="cfg in selectedRows" :key="cfg.id" class="flex justify-between gap-2">
                             <span>
                                 {{ cfg.product_name }}
                                 <span class="text-gray-500">({{ translateSize(cfg.size) }})</span>
                             </span>
-                            <strong>{{ rowSelection[cfg.id]?.unit_count }} وحدة</strong>
+                            <strong class="text-left">
+                                {{ rowSelection[cfg.id]?.unit_count }} وحدة
+                                <span class="block text-[11px] font-normal text-gray-500">{{ ingredientModeLabel(combinedIngredientMode(cfg)) }}</span>
+                            </strong>
                         </li>
                     </ul>
                     <button type="button" class="btn-primary w-full" @click="submitCombinedPrint">إنشاء الباركود المجمّع</button>
@@ -1433,7 +1474,23 @@ function formatSalesQty(n) {
             <div class="bg-white rounded-xl shadow-xl max-w-md w-full p-6" dir="rtl">
                 <h3 class="font-bold mb-2">تكويد — {{ printModal.productName }}</h3>
                 <template v-if="!printModal.created">
+                    <label class="block text-sm font-semibold text-gray-800 mb-1">عدد الوحدات</label>
                     <input v-model.number="printModal.unit_count" type="number" min="0.001" step="1" class="w-full border rounded-lg p-2 mb-4" />
+                    <div class="mb-4 space-y-2">
+                        <p class="text-sm font-semibold text-gray-800">خصم المقادير عند بيع الوحدات دي</p>
+                        <label class="flex items-start gap-2 text-sm cursor-pointer">
+                            <input v-model="printModal.ingredient_mode" type="radio" value="custom" class="mt-1" />
+                            <span>المقادير المحددة في الجدول</span>
+                        </label>
+                        <label class="flex items-start gap-2 text-sm cursor-pointer">
+                            <input v-model="printModal.ingredient_mode" type="radio" value="all" class="mt-1" />
+                            <span>كل مقادير المنتج</span>
+                        </label>
+                        <label v-if="printModal.ingredient_mode === 'none'" class="flex items-start gap-2 text-sm cursor-pointer">
+                            <input v-model="printModal.ingredient_mode" type="radio" value="none" class="mt-1" />
+                            <span>بدون خصم مقادير</span>
+                        </label>
+                    </div>
                     <button type="button" class="btn-primary w-full" @click="submitPrint">إنشاء باركود</button>
                 </template>
                 <template v-else>

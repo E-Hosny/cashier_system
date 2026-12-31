@@ -39,26 +39,23 @@ class FridgeAgeMonitorService
             ->orderBy('name')
             ->get(['id', 'name']);
 
-        $inStock = FridgeUnitBarcode::query()
+        $inStock = $this->codedUnitsQuery($tenantId)
             ->with(['product:id,name'])
-            ->where('tenant_id', $tenantId)
             ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
             ->whereNotNull('branch_id')
             ->orderBy('coded_at')
             ->orderBy('id')
             ->get();
 
-        $soldToday = FridgeUnitBarcode::query()
+        $soldToday = $this->codedUnitsQuery($tenantId)
             ->with(['product:id,name'])
-            ->where('tenant_id', $tenantId)
             ->where('status', FridgeUnitBarcode::STATUS_SOLD)
             ->whereBetween('sold_at', [$dayStart, $dayEnd])
             ->orderBy('sold_at')
             ->get();
 
-        $wastedRecent = FridgeUnitBarcode::query()
+        $wastedRecent = $this->codedUnitsQuery($tenantId)
             ->with(['product:id,name', 'wastedByUser:id,name'])
-            ->where('tenant_id', $tenantId)
             ->where('status', FridgeUnitBarcode::STATUS_WASTED)
             ->whereNotNull('branch_id')
             ->orderByDesc('wasted_at')
@@ -143,6 +140,16 @@ class FridgeAgeMonitorService
                 ['key' => self::BUCKET_OLDER, 'label' => 'أقدم', 'color' => 'red'],
             ],
         ];
+    }
+
+    /**
+     * وحدات المنتجات المباعة بالباركود فقط. البيع اليدوي خارج مراقبة التكويد.
+     */
+    private function codedUnitsQuery(int $tenantId)
+    {
+        return FridgeUnitBarcode::query()
+            ->where('tenant_id', $tenantId)
+            ->whereDoesntHave('config', fn ($query) => $query->where('exclude_from_barcode_sale', true));
     }
 
     /**

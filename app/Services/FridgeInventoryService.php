@@ -14,10 +14,11 @@ class FridgeInventoryService
     /**
      * @return Collection<int, object{raw_material_id: int, quantity_consumed: float}>
      */
-    public function ingredientsToDeduct(FridgeProductConfig $config, string $context): Collection
+    public function ingredientsToDeduct(FridgeProductConfig $config, string $context, ?string $modeOverride = null): Collection
     {
         $size = $config->size ?? '';
-        $mode = $context === 'pull' ? $config->deduct_on_pull : $config->deduct_on_sale;
+        $mode = $this->normalizeMode($modeOverride)
+            ?? ($context === 'pull' ? $config->deduct_on_pull : $config->deduct_on_sale);
 
         if ($mode === FridgeProductConfig::MODE_NONE) {
             return collect();
@@ -41,7 +42,28 @@ class FridgeInventoryService
 
         $allowedIds = $rules->where($flag, true)->pluck('raw_material_id')->all();
 
+        // لو التكويد طلب المقادير المحددة والقواعد اتمسحت بعد تغيير الإعداد، نرجع لإعداد المنتج.
+        if ($allowedIds === [] && $modeOverride && $config->deduct_on_sale === FridgeProductConfig::MODE_ALL) {
+            return $base;
+        }
+
         return $base->whereIn('raw_material_id', $allowedIds)->values();
+    }
+
+    public function normalizeMode(?string $mode): ?string
+    {
+        return in_array($mode, [
+            FridgeProductConfig::MODE_NONE,
+            FridgeProductConfig::MODE_ALL,
+            FridgeProductConfig::MODE_CUSTOM,
+        ], true) ? $mode : null;
+    }
+
+    public function modeForConfig(FridgeProductConfig $config, ?string $requested = null): string
+    {
+        return $this->normalizeMode($requested)
+            ?? $this->normalizeMode($config->deduct_on_sale)
+            ?? FridgeProductConfig::MODE_NONE;
     }
 
     /**
@@ -78,10 +100,10 @@ class FridgeInventoryService
     /**
      * @return array<int, float> raw_material_id => total consume to deduct
      */
-    public function aggregateDeductions(FridgeProductConfig $config, string $context, float $unitCount): array
+    public function aggregateDeductions(FridgeProductConfig $config, string $context, float $unitCount, ?string $modeOverride = null): array
     {
         $totals = [];
-        foreach ($this->ingredientsToDeduct($config, $context) as $row) {
+        foreach ($this->ingredientsToDeduct($config, $context, $modeOverride) as $row) {
             $id = (int) $row->raw_material_id;
             $totals[$id] = ($totals[$id] ?? 0) + $unitCount * (float) $row->quantity_consumed;
         }

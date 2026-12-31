@@ -39,6 +39,21 @@ class RestrictHrToEmployees
             return $next($request);
         }
 
+        // صلاحيات إضافية تُمنح لدور مسؤول الموظفين لازم تفتح صفحاتها، مش تترجع لصفحة الموظفين.
+        if (
+            $request->routeIs('admin.fridge-monitor.*')
+            && $user->can('inventory.fridge_monitor')
+        ) {
+            return $next($request);
+        }
+
+        if (
+            $request->routeIs('admin.fridge-waste.*')
+            && $user->can('inventory.fridge_waste')
+        ) {
+            return $next($request);
+        }
+
         return redirect()->route('admin.employees.index')
             ->with('error', 'هذا الحساب مخصص لمتابعة الموظفين فقط.');
     }

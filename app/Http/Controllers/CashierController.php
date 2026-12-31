@@ -204,8 +204,12 @@ class CashierController extends Controller
 
         $unit->loadMissing([
             'product:id,name,category_id,size_variants,image',
-            'config:id,fifo_cashier_alert_enabled,shelf_life_days',
+            'config:id,fifo_cashier_alert_enabled,shelf_life_days,exclude_from_barcode_sale',
         ]);
+
+        if ($unit->config?->exclude_from_barcode_sale) {
+            return response()->json(['message' => 'هذا المنتج يُباع يدوياً بدون مسح باركود.'], 422);
+        }
 
         if ((int) $unit->branch_id !== (int) $branchId) {
             return response()->json(['message' => 'هذا الكود لا يخص فرع الكاشير الحالي.'], 422);
@@ -639,7 +643,15 @@ class CashierController extends Controller
                             $tenantId
                         );
 
-                        $saleDeductions = $this->fridgeService->aggregateDeductions($fridgeConfig, 'sale', $qty);
+                        $unitForMode = ! empty($item['fridge_unit_barcode_id'])
+                            ? $unitsById->get((int) $item['fridge_unit_barcode_id'])
+                            : null;
+                        $saleDeductions = $this->fridgeService->aggregateDeductions(
+                            $fridgeConfig,
+                            'sale',
+                            $qty,
+                            $unitForMode?->ingredient_mode
+                        );
                         foreach ($saleDeductions as $rawId => $amount) {
                             if (! isset($stockUpdates[$rawId])) {
                                 $stockUpdates[$rawId] = 0;

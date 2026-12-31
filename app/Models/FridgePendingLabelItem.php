@@ -13,6 +13,7 @@ class FridgePendingLabelItem extends Model
         'product_id',
         'size',
         'unit_count',
+        'ingredient_mode',
     ];
 
     protected function casts(): array

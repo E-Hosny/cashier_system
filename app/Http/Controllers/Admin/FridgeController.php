@@ -840,6 +840,13 @@ class FridgeController extends Controller
             'exclude_from_barcode_sale' => ! $config->exclude_from_barcode_sale,
         ]);
 
+        if ($config->exclude_from_barcode_sale) {
+            FridgeUnitBarcode::query()
+                ->where('fridge_product_config_id', $config->id)
+                ->where('status', FridgeUnitBarcode::STATUS_IN_STOCK)
+                ->update(['status' => FridgeUnitBarcode::STATUS_VOID]);
+        }
+
         return back()->with(
             'success',
             $config->exclude_from_barcode_sale
@@ -1014,6 +1021,7 @@ class FridgeController extends Controller
             'items' => 'required|array|min:2',
             'items.*.fridge_product_config_id' => 'required|exists:fridge_product_configs,id',
             'items.*.unit_count' => 'required|numeric|min:0.001',
+            'items.*.ingredient_mode' => 'nullable|in:none,all,custom',
         ]);
 
         $configs = FridgeProductConfig::query()
@@ -1043,6 +1051,7 @@ class FridgeController extends Controller
                     'product_id' => $config->product_id,
                     'size' => $config->size ?? '',
                     'unit_count' => (float) $row['unit_count'],
+                    'ingredient_mode' => $this->fridgeService->modeForConfig($config, $row['ingredient_mode'] ?? null),
                 ]);
             }
 
@@ -1080,9 +1089,11 @@ class FridgeController extends Controller
 
         $data = $request->validate([
             'unit_count' => 'required|numeric|min:0.001',
+            'ingredient_mode' => 'nullable|in:none,all,custom',
         ]);
 
         $units = (float) $data['unit_count'];
+        $ingredientMode = $this->fridgeService->modeForConfig($config, $data['ingredient_mode'] ?? null);
 
         $label = FridgePendingLabel::create([
             'fridge_product_config_id' => $config->id,
@@ -1090,6 +1101,7 @@ class FridgeController extends Controller
             'size' => $config->size ?? '',
             'label_code' => $this->generateFridgeLabelCode(),
             'unit_count' => $units,
+            'ingredient_mode' => $ingredientMode,
             'status' => FridgePendingLabel::STATUS_PENDING,
         ]);
 
@@ -1099,6 +1111,7 @@ class FridgeController extends Controller
             'product_id' => $config->product_id,
             'size' => $config->size ?? '',
             'unit_count' => $units,
+            'ingredient_mode' => $ingredientMode,
         ]);
 
         $label->loadMissing('product');

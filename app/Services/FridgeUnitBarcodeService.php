@@ -75,6 +75,7 @@ class FridgeUnitBarcodeService
                     'fridge_product_config_id' => $config->id,
                     'product_id' => $config->product_id,
                     'size' => $config->size ?? '',
+                    'ingredient_mode' => $line->ingredient_mode,
                     'unit_code' => $this->generateUnitCode(),
                     'short_code' => $this->generateShortCode((int) $label->branch_id),
                     'coded_at' => $codedAt,

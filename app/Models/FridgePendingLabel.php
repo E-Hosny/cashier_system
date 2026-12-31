@@ -23,6 +23,7 @@ class FridgePendingLabel extends Model
         'size',
         'label_code',
         'unit_count',
+        'ingredient_mode',
         'status',
         'branch_id',
         'received_at',
@@ -92,6 +93,7 @@ class FridgePendingLabel extends Model
                 'product_id' => $this->product_id,
                 'size' => $this->size ?? '',
                 'unit_count' => $this->unit_count,
+                'ingredient_mode' => $this->ingredient_mode,
             ]);
             $line->setRelation('product', $this->product);
             $line->setRelation('config', $this->config);
