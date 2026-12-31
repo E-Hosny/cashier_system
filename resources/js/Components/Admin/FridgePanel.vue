@@ -615,6 +615,9 @@ function submitPrint() {
             printModal.value.created = true;
             printModal.value.label_code = res.data?.label_code || '';
             printModal.value.labelId = res.data?.id || null;
+            if (res.data?.unit_count != null) {
+                printModal.value.unit_count = parseFloat(res.data.unit_count) || n;
+            }
             printModal.value.assignBranchId = '';
             printModal.value.assigned = false;
             printModal.value.assignedBranchName = '';
@@ -1666,7 +1669,10 @@ function formatSalesQty(n) {
 
         <div v-if="printModal.open" class="fixed inset-0 bg-black/40 z-40 flex items-center justify-center p-4" @click.self="printModal.open = false">
             <div class="bg-white rounded-xl shadow-xl max-w-md w-full p-6" dir="rtl">
-                <h3 class="font-bold mb-2">تكويد — {{ printModal.productName }}</h3>
+                <h3 class="font-bold mb-2">
+                    تكويد — {{ printModal.productName }}
+                    <span v-if="printModal.created" class="text-gray-700"> — {{ printModal.unit_count }} وحدة</span>
+                </h3>
                 <template v-if="!printModal.created">
                     <label class="block text-sm font-semibold text-gray-800 mb-1">عدد الوحدات</label>
                     <input v-model.number="printModal.unit_count" type="number" min="0.001" step="1" class="w-full border rounded-lg p-2 mb-4" />
