@@ -28,6 +28,7 @@ class FridgeProductConfig extends Model
         'exclude_from_barcode_sale',
         'fifo_cashier_alert_enabled',
         'shelf_life_days',
+        'stock_alert_qty',
     ];
 
     protected function casts(): array
@@ -38,6 +39,7 @@ class FridgeProductConfig extends Model
             'exclude_from_barcode_sale' => 'boolean',
             'fifo_cashier_alert_enabled' => 'boolean',
             'shelf_life_days' => 'integer',
+            'stock_alert_qty' => 'decimal:4',
         ];
     }
 

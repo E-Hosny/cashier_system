@@ -14,9 +14,13 @@ use App\Models\Product;
 use App\Models\FridgeUnitBarcode;
 use App\Models\OrderItem;
 use App\Models\Tenant;
+use App\Models\FridgeStockAlertRecipient;
+use App\Models\User;
 use App\Services\FridgeInventoryService;
+use App\Services\FridgeStockAlertService;
 use App\Services\FridgeUnitBarcodeService;
 use App\Services\FridgeWasteService;
+use NotificationChannels\WebPush\PushSubscription;
 use App\Services\PendingLabelReceiveService;
 use App\Support\BranchContext;
 use Carbon\Carbon;
@@ -88,6 +92,7 @@ class FridgeController extends Controller
                 'exclude_from_barcode_sale' => (bool) $c->exclude_from_barcode_sale,
                 'fifo_cashier_alert_enabled' => (bool) ($c->fifo_cashier_alert_enabled ?? true),
                 'shelf_life_days' => $c->shelf_life_days !== null ? (int) $c->shelf_life_days : null,
+                'stock_alert_qty' => $c->stock_alert_qty !== null ? (float) $c->stock_alert_qty : null,
                 'ingredient_rules' => $c->ingredientRules->map(fn ($r) => [
                     'raw_material_id' => $r->raw_material_id,
                     'name' => $r->rawMaterial?->name,
@@ -280,7 +285,64 @@ class FridgeController extends Controller
                 'days' => $days,
                 'label' => $salesPeriod['label'],
             ],
+            'stock_alert_users' => self::stockAlertUsersPayload($tenantId),
+            'stock_alert_recipient_ids' => self::stockAlertRecipientIds($tenantId),
+            'web_push_enabled' => $tenantId > 0 && (bool) Tenant::query()->whereKey($tenantId)->value('web_push_enabled'),
         ];
+    }
+
+    /**
+     * @return list<array{id: int, name: string, email: string, device_count: int}>
+     */
+    private static function stockAlertUsersPayload(int $tenantId): array
+    {
+        $user = auth()->user();
+        if ($tenantId <= 0 || ! $user || ! $user->canAny(['inventory.fridge_manage', 'inventory.manage'])) {
+            return [];
+        }
+
+        $counts = PushSubscription::query()
+            ->where('subscribable_type', (new User)->getMorphClass())
+            ->whereIn('subscribable_id', User::query()->where('tenant_id', $tenantId)->select('id'))
+            ->selectRaw('subscribable_id, COUNT(*) as device_count')
+            ->groupBy('subscribable_id')
+            ->pluck('device_count', 'subscribable_id');
+
+        if ($counts->isEmpty()) {
+            return [];
+        }
+
+        return User::query()
+            ->where('tenant_id', $tenantId)
+            ->whereIn('id', $counts->keys())
+            ->orderBy('name')
+            ->get(['id', 'name', 'email'])
+            ->map(fn (User $u) => [
+                'id' => (int) $u->id,
+                'name' => $u->name,
+                'email' => $u->email,
+                'device_count' => (int) ($counts[$u->id] ?? 0),
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @return list<int>
+     */
+    private static function stockAlertRecipientIds(int $tenantId): array
+    {
+        $user = auth()->user();
+        if ($tenantId <= 0 || ! $user || ! $user->canAny(['inventory.fridge_manage', 'inventory.manage'])) {
+            return [];
+        }
+
+        return FridgeStockAlertRecipient::query()
+            ->where('tenant_id', $tenantId)
+            ->pluck('user_id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
     }
 
     /**
@@ -745,6 +807,13 @@ class FridgeController extends Controller
             ]
         );
 
+        app(FridgeStockAlertService::class)->scheduleProductCheck(
+            (int) ($config->tenant_id ?? $user->tenant_id),
+            (int) $branch->id,
+            (int) $config->product_id,
+            (string) ($config->size ?? '')
+        );
+
         return redirect()->route('admin.raw-materials.index', [
             'tab' => 'fridge',
             'view_scope' => (string) $branch->id,
@@ -847,6 +916,8 @@ class FridgeController extends Controller
                 ->update(['status' => FridgeUnitBarcode::STATUS_VOID]);
         }
 
+        app(FridgeStockAlertService::class)->checkConfig($config->fresh());
+
         return back()->with(
             'success',
             $config->exclude_from_barcode_sale
@@ -912,6 +983,7 @@ class FridgeController extends Controller
             : null;
 
         $config->update(['shelf_life_days' => $days]);
+        app(FridgeStockAlertService::class)->checkConfig($config->fresh());
 
         return back()->with(
             'success',
@@ -919,6 +991,77 @@ class FridgeController extends Controller
                 ? "تم تعيين صلاحية «{$config->product?->name}» إلى {$days} يوم من تاريخ التكويد."
                 : 'تم إلغاء تحديد الصلاحية لهذا المنتج — بدون تتبع انتهاء.'
         );
+    }
+
+    public function updateStockAlert(Request $request, FridgeProductConfig $config): RedirectResponse
+    {
+        $this->requireHubRoles();
+        if (! $this->isCentralHub()) {
+            abort(403);
+        }
+        if (! $config->is_active) {
+            return back()->withErrors(['fridge' => 'لا يمكن تعديل تنبيه منتج مؤرشف.']);
+        }
+
+        $data = $request->validate([
+            'stock_alert_qty' => 'nullable|numeric|min:0',
+        ]);
+
+        $qty = array_key_exists('stock_alert_qty', $data) && $data['stock_alert_qty'] !== null && $data['stock_alert_qty'] !== ''
+            ? (float) $data['stock_alert_qty']
+            : null;
+
+        $config->update(['stock_alert_qty' => $qty]);
+        app(FridgeStockAlertService::class)->checkConfig($config->fresh());
+
+        return back()->with(
+            'success',
+            $qty !== null
+                ? 'تم تعيين تنبيه «'.$config->product?->name.'» عند وصول المتبقي إلى '.$qty.' أو أقل.'
+                : 'تم إيقاف تنبيه الكمية لهذا المنتج.'
+        );
+    }
+
+    public function updateStockAlertRecipients(Request $request): RedirectResponse
+    {
+        $this->requireHubRoles();
+        if (! $this->isCentralHub()) {
+            abort(403);
+        }
+
+        $tenantId = (int) auth()->user()->tenant_id;
+        $data = $request->validate([
+            'user_ids' => 'nullable|array',
+            'user_ids.*' => 'integer',
+        ]);
+
+        $allowedIds = User::query()
+            ->where('tenant_id', $tenantId)
+            ->whereIn('id', PushSubscription::query()
+                ->where('subscribable_type', (new User)->getMorphClass())
+                ->whereIn('subscribable_id', User::query()->where('tenant_id', $tenantId)->select('id'))
+                ->select('subscribable_id'))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $selected = collect($data['user_ids'] ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->filter(fn (int $id) => in_array($id, $allowedIds, true))
+            ->values();
+
+        FridgeStockAlertRecipient::query()->where('tenant_id', $tenantId)->delete();
+        foreach ($selected as $userId) {
+            FridgeStockAlertRecipient::query()->create([
+                'tenant_id' => $tenantId,
+                'user_id' => $userId,
+            ]);
+        }
+
+        app(FridgeStockAlertService::class)->checkTenant($tenantId);
+
+        return back()->with('success', 'تم حفظ مستلمي تنبيه كمية التلاجة.');
     }
 
     public function destroyConfig(FridgeProductConfig $config): RedirectResponse

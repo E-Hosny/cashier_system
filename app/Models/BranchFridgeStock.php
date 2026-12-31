@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToTenant;
+use App\Services\FridgeStockAlertService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -52,7 +53,15 @@ class BranchFridgeStock extends Model
 
         $row->increment('quantity', $delta);
 
-        return $row->fresh();
+        $fresh = $row->fresh();
+        app(FridgeStockAlertService::class)->scheduleProductCheck(
+            (int) ($fresh?->tenant_id ?? $tenantId),
+            $branchId,
+            $productId,
+            $size
+        );
+
+        return $fresh;
     }
 
     public static function deduct(int $branchId, int $productId, string $size, float $amount, ?int $tenantId = null): self

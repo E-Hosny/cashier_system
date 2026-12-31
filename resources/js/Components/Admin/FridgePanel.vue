@@ -27,6 +27,17 @@ const shelfLifeModal = ref({
     days: '',
     enabled: false,
 });
+const stockAlertModal = ref({
+    open: false,
+    configId: null,
+    productName: '',
+    qty: '',
+    enabled: false,
+});
+const stockAlertRecipientsModal = ref({
+    open: false,
+    userIds: [],
+});
 const showConfigForm = ref(false);
 const editingConfig = ref(null);
 const printModal = ref({
@@ -472,6 +483,81 @@ function closeShelfLifeModal() {
     shelfLifeModal.value.open = false;
 }
 
+function stockAlertLabel(cfg) {
+    if (cfg?.stock_alert_qty === null || cfg?.stock_alert_qty === undefined || cfg?.stock_alert_qty === '') {
+        return 'بدون تنبيه كمية';
+    }
+    return `تنبيه عند ${formatSalesQty(cfg.stock_alert_qty)}`;
+}
+
+function openStockAlertModal(cfg) {
+    const qty = cfg.stock_alert_qty != null ? Number(cfg.stock_alert_qty) : null;
+    stockAlertModal.value = {
+        open: true,
+        configId: cfg.id,
+        productName: cfg.product_name + (cfg.size ? ` (${translateSize(cfg.size)})` : ''),
+        qty: qty !== null && Number.isFinite(qty) ? String(qty) : '5',
+        enabled: qty !== null,
+    };
+}
+
+function closeStockAlertModal() {
+    stockAlertModal.value.open = false;
+}
+
+function saveStockAlertFromModal() {
+    const modal = stockAlertModal.value;
+    if (!modal.configId) return;
+
+    let next = null;
+    if (modal.enabled) {
+        next = parseFloat(String(modal.qty || '').trim());
+        if (!Number.isFinite(next) || next < 0) {
+            alert('أدخل كمية تنبيه صحيحة.');
+            return;
+        }
+    }
+
+    router.post(
+        route('admin.fridge.configs.stock-alert', modal.configId),
+        { stock_alert_qty: next },
+        {
+            preserveScroll: true,
+            onSuccess: () => {
+                stockAlertModal.value.open = false;
+            },
+        }
+    );
+}
+
+function openStockAlertRecipientsModal() {
+    stockAlertRecipientsModal.value = {
+        open: true,
+        userIds: [...(props.fridge?.stock_alert_recipient_ids || [])].map((id) => Number(id)),
+    };
+}
+
+function toggleStockAlertRecipient(userId) {
+    const id = Number(userId);
+    const current = stockAlertRecipientsModal.value.userIds;
+    stockAlertRecipientsModal.value.userIds = current.includes(id)
+        ? current.filter((x) => x !== id)
+        : [...current, id];
+}
+
+function saveStockAlertRecipients() {
+    router.post(
+        route('admin.fridge.stock-alert-recipients'),
+        { user_ids: stockAlertRecipientsModal.value.userIds },
+        {
+            preserveScroll: true,
+            onSuccess: () => {
+                stockAlertRecipientsModal.value.open = false;
+            },
+        }
+    );
+}
+
 function saveShelfLifeFromModal() {
     const modal = shelfLifeModal.value;
     if (!modal.configId) return;
@@ -700,9 +786,15 @@ function formatSalesQty(n) {
                     لمخزون فرع واحد بالتفصيل: اختر اسم الفرع من قائمة «عرض المخزون» أعلى الصفحة.
                 </span>
             </p>
-            <button v-if="canManage && isCentralView" type="button" class="btn-primary" @click="openNewConfig">
-                ➕ إضافة منتج للتلاجة
-            </button>
+            <div v-if="canManage && isCentralView" class="flex flex-wrap gap-2">
+                <button type="button" class="btn-amber" @click="openStockAlertRecipientsModal">
+                    مستلمو تنبيه الكمية
+                    <span v-if="(fridge.stock_alert_recipient_ids || []).length">({{ fridge.stock_alert_recipient_ids.length }})</span>
+                </button>
+                <button type="button" class="btn-primary" @click="openNewConfig">
+                    ➕ إضافة منتج للتلاجة
+                </button>
+            </div>
         </div>
 
         <!-- مركزي: ملخص كل الفروع — كل المنتجات النشطة بما فيها الصفر والسالب -->
@@ -855,6 +947,17 @@ function formatSalesQty(n) {
                                 @click="openShelfLifeModal(cfg)"
                             >
                                 {{ cfg.shelf_life_days ? `صلاحية ${cfg.shelf_life_days} يوم عمل` : 'بدون صلاحية' }}
+                            </button>
+                        </div>
+                        <div v-if="canManage && isCentralView" class="mt-2 flex flex-wrap gap-1.5">
+                            <button
+                                type="button"
+                                class="fridge-flag"
+                                :class="cfg.stock_alert_qty != null ? 'fridge-flag--amber' : 'fridge-flag--muted'"
+                                title="تنبيه عند وصول كمية التلاجة في أي فرع"
+                                @click="openStockAlertModal(cfg)"
+                            >
+                                {{ stockAlertLabel(cfg) }}
                             </button>
                         </div>
                         <div v-else class="mt-2 flex flex-wrap gap-1.5">
@@ -1041,7 +1144,7 @@ function formatSalesQty(n) {
                                 >
                                     {{ cfg.fifo_cashier_alert_enabled !== false ? 'FIFO' : 'بدون FIFO' }}
                                 </button>
-                                <button
+                                    <button
                                     v-if="fridgeExpiryWasteEnabled"
                                     type="button"
                                     class="fridge-flag"
@@ -1050,6 +1153,17 @@ function formatSalesQty(n) {
                                     @click="openShelfLifeModal(cfg)"
                                 >
                                     {{ cfg.shelf_life_days ? `صلاحية ${cfg.shelf_life_days} يوم عمل` : 'بدون صلاحية' }}
+                                </button>
+                            </div>
+                            <div v-if="canManage && isCentralView" class="mt-1.5 flex flex-wrap gap-1.5">
+                                <button
+                                    type="button"
+                                    class="fridge-flag"
+                                    :class="cfg.stock_alert_qty != null ? 'fridge-flag--amber' : 'fridge-flag--muted'"
+                                    title="تنبيه عند وصول كمية التلاجة في أي فرع"
+                                    @click="openStockAlertModal(cfg)"
+                                >
+                                    {{ stockAlertLabel(cfg) }}
                                 </button>
                             </div>
                             <div v-else class="mt-1.5 flex flex-wrap gap-1.5">
@@ -1264,6 +1378,86 @@ function formatSalesQty(n) {
                         </tr>
                     </tbody>
                 </table>
+            </div>
+        </div>
+
+        <div
+            v-if="stockAlertModal.open"
+            class="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4"
+            @click.self="closeStockAlertModal"
+        >
+            <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-5 space-y-4" dir="rtl">
+                <div>
+                    <h3 class="text-lg font-black text-gray-900">تنبيه كمية التلاجة</h3>
+                    <p class="text-sm text-gray-600 mt-1">{{ stockAlertModal.productName }}</p>
+                </div>
+                <label class="flex items-start gap-3 text-sm text-gray-800">
+                    <input v-model="stockAlertModal.enabled" type="checkbox" class="rounded border-amber-400 mt-0.5" />
+                    <span>
+                        <span class="font-bold block">تفعيل تنبيه لهذا المنتج</span>
+                        <span class="text-gray-500">لما المتبقي في تلاجة أي فرع يوصل للعدد ده أو أقل، يوصل إشعار للمستلمين المحددين.</span>
+                    </span>
+                </label>
+                <div v-if="stockAlertModal.enabled">
+                    <label class="block text-sm font-bold text-gray-800 mb-1">نبّه عندما يصل المتبقي إلى</label>
+                    <input
+                        v-model="stockAlertModal.qty"
+                        type="number"
+                        min="0"
+                        step="1"
+                        class="w-full rounded-xl border-amber-300 text-center text-lg font-black"
+                        @keydown.enter.prevent="saveStockAlertFromModal"
+                    />
+                </div>
+                <div class="flex gap-2 justify-end pt-1">
+                    <button type="button" class="btn-gray text-sm" @click="closeStockAlertModal">إلغاء</button>
+                    <button type="button" class="bg-amber-600 hover:bg-amber-700 text-white font-bold py-2 px-4 rounded-lg text-sm" @click="saveStockAlertFromModal">
+                        حفظ
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div
+            v-if="stockAlertRecipientsModal.open"
+            class="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4"
+            @click.self="stockAlertRecipientsModal.open = false"
+        >
+            <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-5 space-y-4" dir="rtl">
+                <div>
+                    <h3 class="text-lg font-black text-gray-900">مستلمو تنبيه كمية التلاجة</h3>
+                    <p class="text-sm text-gray-600 mt-1">
+                        يظهر هنا المستخدمون الذين وافقوا على الإشعارات من صفحة الأجهزة المسجّلة.
+                    </p>
+                </div>
+                <p v-if="!fridge.web_push_enabled" class="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
+                    إشعارات الدفع غير مفعّلة لهذا الحساب. التنبيه يُحفظ في صندوق الإشعارات بعد تفعيل الخاصية.
+                </p>
+                <p v-if="!(fridge.stock_alert_users || []).length" class="text-sm text-gray-600">
+                    لا يوجد مستخدم وافق على الإشعارات بعد. افتح صفحة أجهزة الإشعارات واطلب منهم تفعيلها.
+                </p>
+                <div v-else class="max-h-64 overflow-y-auto space-y-2 border rounded-lg p-3">
+                    <label
+                        v-for="user in fridge.stock_alert_users"
+                        :key="user.id"
+                        class="flex items-start gap-2 text-sm cursor-pointer"
+                    >
+                        <input
+                            type="checkbox"
+                            class="rounded mt-0.5"
+                            :checked="stockAlertRecipientsModal.userIds.includes(user.id)"
+                            @change="toggleStockAlertRecipient(user.id)"
+                        />
+                        <span>
+                            <span class="font-semibold text-gray-900">{{ user.name }}</span>
+                            <span class="block text-xs text-gray-500">{{ user.email }} — {{ user.device_count }} جهاز</span>
+                        </span>
+                    </label>
+                </div>
+                <div class="flex gap-2 justify-end pt-1">
+                    <button type="button" class="btn-gray text-sm" @click="stockAlertRecipientsModal.open = false">إلغاء</button>
+                    <button type="button" class="btn-primary text-sm" @click="saveStockAlertRecipients">حفظ</button>
+                </div>
             </div>
         </div>
 

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Branch;
 use App\Models\BranchFridgeStock;
+use App\Services\FridgeStockAlertService;
 use App\Models\BranchRawMaterialStock;
 use App\Models\Category;
 use App\Models\ClosingPhotoReportFridgeCount;
@@ -566,6 +567,13 @@ class ClosingPhotoReportService
                         'tenant_id' => $submission->tenant_id,
                         'quantity' => $remainingQty,
                     ]
+                );
+
+                app(FridgeStockAlertService::class)->scheduleProductCheck(
+                    (int) $submission->tenant_id,
+                    (int) $submission->branch_id,
+                    (int) $config->product_id,
+                    (string) ($config->size ?? '')
                 );
 
                 $saved[] = [

@@ -171,6 +171,8 @@ Route::middleware([
         Route::post('/raw-materials/fridge/configs/{config}/barcode-sale-exclusion', [FridgeController::class, 'toggleBarcodeSaleExclusion'])->name('admin.fridge.configs.barcode-sale-exclusion');
         Route::post('/raw-materials/fridge/configs/{config}/fifo-cashier-alert', [FridgeController::class, 'toggleFifoCashierAlert'])->name('admin.fridge.configs.fifo-cashier-alert');
         Route::post('/raw-materials/fridge/configs/{config}/shelf-life', [FridgeController::class, 'updateShelfLife'])->name('admin.fridge.configs.shelf-life');
+        Route::post('/raw-materials/fridge/configs/{config}/stock-alert', [FridgeController::class, 'updateStockAlert'])->name('admin.fridge.configs.stock-alert');
+        Route::post('/raw-materials/fridge/stock-alert-recipients', [FridgeController::class, 'updateStockAlertRecipients'])->name('admin.fridge.stock-alert-recipients');
         Route::delete('/raw-materials/fridge/configs/{config}', [FridgeController::class, 'destroyConfig'])->name('admin.fridge.configs.destroy');
         Route::post('/raw-materials/fridge/combined-labels', [FridgeController::class, 'storeCombinedLabel'])->name('admin.fridge.combined-labels.store');
         Route::post('/raw-materials/fridge/configs/{config}/labels', [FridgeController::class, 'storeLabel'])->name('admin.fridge.labels.store');

@@ -96,6 +96,13 @@ class OrderRefundService
                             'sold_at' => null,
                         ]);
                 }
+
+                app(FridgeStockAlertService::class)->scheduleProductCheck(
+                    $tenantId,
+                    $branchId,
+                    (int) $item->product_id,
+                    (string) ($item->size ?? '')
+                );
             }
 
             if ($refundMovements !== []) {
